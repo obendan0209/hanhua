@@ -102,11 +102,24 @@ def glyph_bitmap(ch, font, size=8, shadow=3, ink=2):
     return bytes(out)
 
 
+def swap_nibbles(raw):
+    """高半字节在前 -> 低半字节在前。
+
+    glyph_bitmap 按中文字库约定输出（偶数列 x=0 在字节高 4 位），
+    而原版 font1tiles.bin 及所有 naprint*/loadTiles 路径均按
+    (row >> (4 * x)) & 0xf 从低 4 位起读（x=0 在字节低 4 位）。
+    因此 ASCII 字库必须交换每字节高低半字节，否则字形半字节颠倒成乱码。
+    中文字库 cn_font_bin 走 cnGlyphPixel() 读取，保持高半字节在前不变。
+    """
+    return bytes(((b & 0x0f) << 4) | ((b & 0xf0) >> 4) for b in raw)
+
+
 def gen_ascii_font(font, out_path, ink=4, shadow=3, tiles=116):
     """用同一份 8px 点阵字体生成 ASCII 字库，替换原版 data/font1tiles.bin。
 
     tile i 对应 codepoint (i + 33)，与 text_cn.cpp 的
     font1tiles_bin[(character - 1) * 32]（character = codepoint - 32）一致。
+    字节序为低半字节在前，与原版 font1tiles.bin 完全相同。
     主笔画 ink、右下 1px 投影 shadow 与 8px 中文完全相同，从而实现
     中文 / 英文 / 数字 100% 同源同色同阴影。
     """
@@ -114,14 +127,14 @@ def gen_ascii_font(font, out_path, ink=4, shadow=3, tiles=116):
     for i in range(tiles):
         cp = i + 33
         if cp < 127:
-            bin_data += glyph_bitmap(chr(cp), font, 8, shadow, ink)
+            bin_data += swap_nibbles(glyph_bitmap(chr(cp), font, 8, shadow, ink))
         else:
             # 127..148 扩展区游戏几乎不用，留空
             bin_data += bytes(32)
     with open(out_path, "wb") as f:
         f.write(bin_data)
     print("生成 ASCII 字库:", out_path, len(bin_data), "字节", tiles, "tiles",
-          "| ink:", ink, "| shadow:", shadow)
+          "| ink:", ink, "| shadow:", shadow, "| 低半字节在前")
 
 
 def main():
