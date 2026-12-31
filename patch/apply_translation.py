@@ -113,11 +113,12 @@ def install_to_src(src):
         shutil.copyfile(os.path.join(HERE, h), os.path.join(data_dir, h))
     print("安装: data/cn_font.bin + cn_font_big.bin + 4 个头文件")
 
-    # 2b. 统一数字/ASCII 阴影：把原版 font1tiles.bin 的四边全包围 idx3 阴影
-    #     改为与中文一致的右下 1px 投影（保留 idx2/idx4 主笔画）
+    # 2b. 中英数字同源字库：用 GameHanFont-8px.ttf 生成与中文完全同色同阴影的
+    #     ASCII 字库（低半字节在前，与原版 font1tiles.bin 字节序一致），
+    #     覆盖 data/font1tiles.bin，彻底消除数字/英文/光标 <> 乱码
     shutil.copyfile(os.path.join(HERE, "font1tiles_cn.bin"),
                     os.path.join(data_dir, "font1tiles.bin"))
-    print("覆盖: data/font1tiles.bin (右下投影阴影，与中文一致)")
+    print("覆盖: data/font1tiles.bin (同源 ASCII，低半字节在前)")
 
     # 3. 在 data/meson.build 的 binary_files 列表中注册两个字库
     dmb = os.path.join(data_dir, "meson.build")
@@ -143,8 +144,33 @@ def install_to_src(src):
     patch_graphics_scene(src)
     # 8. 玩法选项页（PlayOptionScene）顶部汇总与排行榜行距
     patch_play_options(src)
+    # 9. 选中光标统一为 <>（原版开关类用 [ ]，与 < > 混用显乱）
+    patch_cursor_symbols(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
+
+
+def patch_cursor_symbols(src):
+    """把各场景 getCursor() 中开关类的 [text] 统一为 <text>，与左右选择光标一致。
+
+    仅替换纯显示字符串 return "[" + text + "]";，不涉及任何内部逻辑 key。
+    cn_translate 的剥离逻辑同时支持 < > 与 [ ]，故翻译内核不受影响。
+    """
+    inc = os.path.join(src, "include")
+    total = 0
+    for fn in sorted(os.listdir(inc)):
+        if not fn.startswith("scene") or not fn.endswith(".hpp"):
+            continue
+        p = os.path.join(inc, fn)
+        txt = open(p, encoding="utf-8").read()
+        old = 'return "[" + text + "]";'
+        cnt = txt.count(old)
+        if cnt:
+            open(p, "w", encoding="utf-8").write(txt.replace(old, 'return "<" + text + ">";'))
+            total += cnt
+    if total != 42:
+        raise SystemExit(f"补丁失败 [光标统一 <>]: 期望 42 处，实际 {total} 处")
+    print(f"打补丁: 选中光标 [ ] -> < > ({total} 处)")
 
 
 def patch_big_menu(src):
