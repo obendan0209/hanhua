@@ -1,5 +1,5 @@
 #pragma once
-// Unicode 码点 -> cn_font.bin 中的字形索引（每字形 32 字节，4bpp）
+// Unicode 码点 -> 字库字形索引（8x8 与 16x16 共用同一映射顺序）
 #include <unordered_map>
 static const std::unordered_map<unsigned int, int> cn_glyph_map = {
     {0x2026, 0},
@@ -481,3 +481,5 @@ static const std::unordered_map<unsigned int, int> cn_glyph_map = {
 };
 static const int CN_FONT_SIZE = 8;
 static const int CN_FONT_BYTES_PER_GLYPH = 32;
+static const int CN_BIG_FONT_SIZE = 16;
+static const int CN_BIG_FONT_BYTES_PER_GLYPH = 128;

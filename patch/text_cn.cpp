@@ -29,6 +29,7 @@
 
 #include "font1tiles_bin.h"
 #include "cn_font_bin.h"
+#include "cn_font_big_bin.h"
 #include "cn_font_map.h"
 #include "cn_translations.h"
 
@@ -40,8 +41,9 @@ const int allocateStart = 124;
 // gen_cn_font.py 直接输出 2/4 灰阶值，逐像素写入即可，与原版英文 font1tiles_bin
 // 完全同规格、同样饱满清晰，且严格占 1x1 tile（8x8），不超 UI 行高。
 // 返回字形 bits 中 (px,py) 处像素的 4bpp 颜色值（高半字节在前）。
-static inline int cnGlyphPixel(const unsigned char* bits, int px, int py) {
-    const int rowBytes = CN_FONT_SIZE / 2;  // 8px x 4bit = 4 字节/行
+static inline int cnGlyphPixel(const unsigned char* bits, int px, int py,
+                               int size = CN_FONT_SIZE) {
+    const int rowBytes = size / 2;  // 4bpp：每 2 像素 1 字节
     const unsigned char b = bits[py * rowBytes + (px >> 1)];
     return (px & 1) ? (b & 0xf) : (b >> 4);
 }
@@ -278,6 +280,24 @@ int getVariableWidth(std::string str) {
     return widthCount;
 }
 
+// 菜单大字（16x16）宽度：汉字 16px + 间距；ASCII 仍为 8px 字高，
+// 但为与 16px 汉字视觉协调，ASCII 宽度按 2 倍计并在绘制时放大 2 倍。
+int getVariableWidthBig(std::string str) {
+    str = cn_translate(str);
+    int widthCount = 0;
+    for (int i = 0; i < (int)str.size();) {
+        Utf8Char u = decodeUtf8(str, i);
+        if (isCjk(u.codepoint)) {
+            widthCount += CN_BIG_FONT_SIZE + fontGap;  // 汉字 16px + 间距
+        } else if (u.codepoint < 128) {
+            int c = u.codepoint - 32;
+            widthCount += c ? ((fontWidths[c][1] << 1) + fontGap) : (spaceWidth << 1);
+        }
+        i += u.byteLen;
+    }
+    return widthCount;
+}
+
 void naprint(std::string str, int x, int y) { naprintColor(str, x, y, 15); }
 
 void naprintColor(std::string str, int x, int y, int palette) {
@@ -352,6 +372,69 @@ void naprintColor(std::string str, int x, int y, int palette) {
 
 void naprintSprite(std::string str, int tile) {
     naprintSpriteOffset(str, tile, 0);
+}
+
+// 菜单大字：写 32x16 sprite 的一个像素。
+// 3 个 32x16 sprite 横排（startTile + i*8），每个 sprite 为 4 列 x 2 行 tile（行优先）。
+// 全局像素 (cx, py), cx∈[0,96), py∈[0,16) 的 tile 索引：
+//   tileIdx = startTile + (cx/32)*8 + (py/8)*4 + ((cx%32)/8)
+static inline void setBigSpritePixel(int startTile, int cx, int py, int color) {
+    const int s = (cx >> 5);             // 0..2，第几个 32x16 sprite
+    const int lx = (cx & 31);
+    const int tileCol = (lx >> 3);       // 0..3，sprite 内 tile 列
+    const int tileRow = (py >> 3);       // 0..1，sprite 内 tile 行
+    const int tileIdx = startTile + s * 8 + tileRow * 4 + tileCol;
+    setSpritePixel(tileIdx, 0, 0, 1, cx & 0x7, py & 0x7, color);
+}
+
+void naprintSpriteBig(std::string str, int tile) {
+    naprintSpriteOffsetBig(str, tile, 0);
+}
+
+IWRAM_CODE void naprintSpriteOffsetBig(std::string str, int tile, int col) {
+    str = cn_translate(str);
+    const int len = (int)str.size();
+    int cursor = col;
+    for (int i = 0; i < len;) {
+        Utf8Char u = decodeUtf8(str, i);
+        if (isCjk(u.codepoint)) {
+            const unsigned char* bits =
+                &cn_font_big_bin[cn_glyph_map.at(u.codepoint) *
+                                 CN_BIG_FONT_BYTES_PER_GLYPH];
+            for (int py = 0; py < CN_BIG_FONT_SIZE; py++) {
+                for (int px = 0; px < CN_BIG_FONT_SIZE; px++) {
+                    const int color = cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE);
+                    if (!color) continue;
+                    setBigSpritePixel(tile, cursor + px, py, color);
+                }
+            }
+            cursor += CN_BIG_FONT_SIZE + fontGap;
+        } else if (u.codepoint < 128) {
+            const int character = u.codepoint - 32;
+            if (!character) {
+                cursor += spaceWidth << 1;
+            } else {
+                // ASCII 8x8 字形放大 2 倍到 16x16，与汉字视觉协调
+                TILE* src = (TILE*)&font1tiles_bin[(character - 1) * 32];
+                const int start = fontWidths[character][0];
+                const int end = fontWidths[character][1];
+                for (int py = 0; py < fontHeight; py++) {
+                    const int row = src->data[py];
+                    if (!row) continue;
+                    for (int px = 0; px < end; px++) {
+                        const int color = (row >> (4 * (px + start))) & 0xf;
+                        if (!color) continue;
+                        for (int dy = 0; dy < 2; dy++)
+                            for (int dx = 0; dx < 2; dx++)
+                                setBigSpritePixel(tile, cursor + (px << 1) + dx,
+                                                  (py << 1) + dy, color);
+                    }
+                }
+                cursor += (fontWidths[character][1] << 1) + fontGap;
+            }
+        }
+        i += u.byteLen;
+    }
 }
 
 IWRAM_CODE void naprintSpriteOffset(std::string str, int tile, int col) {

@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-gen_cn_font.py — 为 Apotris 汉化生成 16x16 中文点阵字库
+gen_cn_font.py — 为 Apotris 汉化生成 4bpp 中文点阵字库（支持 8x8 与 16x16 双规格）
 
-从 translations.json 收集所有出现的汉字，用系统中文字体渲染成 16x16 1bpp 点阵，
-输出：
-  cn_font.bin   : 逐字 32 字节（16 行 x 2 字节，行主序，bit=1 表示该像素点亮）
-  cn_font_bin.h : meson bin2s 风格的头文件（extern const unsigned char cn_font_bin[]）
-  cn_font_map.h : Unicode 码点 -> 字形索引 的 C++ 静态映射表
+字形来源：
+  - GameHanFont-8px.ttf  (unitsPerEm=800)  -> 8x8 原生点阵，用于紧凑区域
+    （统计页 7px 行距、游戏内 aprints 8px 换行、HUD 等）
+  - GameHanFont-16px.ttf (unitsPerEm=1600) -> 16x16 原生点阵，用于主菜单
+    （SimpleListScene 行距 16px、菜单 WordSprite 32x16，正好容纳 16px 大字）
 
-字库格式说明：
-  每个汉字占 2x2 个 8x8 tile（16x16 像素）。渲染时按 x/y 坐标逐像素调用
-  setTilesetPixel(...) / setSpritePixel(...)，colorIndex 决定颜色，无需额外调色板。
-  这样与 Apotris 现有 aprints / naprintColor 的逐像素绘制机制完全一致。
+两套都是「原生点阵字库」：在对应字号下直接渲染，笔画精确对齐像素网格，
+不做缩放，476 个翻译用字 100% 覆盖且零越界。
+
+输出格式与 Apotris 原版 font1tiles_bin 完全一致（4bpp，高半字节在前）：
+  - 8x8  ：每字 8 行 x 4 字节 = 32 字节
+  - 16x16：每字 16 行 x 8 字节 = 128 字节
+颜色值复用文字主调色板 fontPalettes[lightMode][1]：
+  0 = 透明, 2 = #ffffff 纯白（主笔画）, 3 = #525252 深灰（右下 1px 投影）
+  深灰投影模拟 B 站 GBA 汉化的深色描边效果，深浅背景下都清晰。
 
 用法：
-  pip install pillow
-  python gen_cn_font.py [--font "C:/Windows/Fonts/msyh.ttc"] [--size 14]
+  python gen_cn_font.py                                   # 默认 8x8 -> cn_font.bin
+  python gen_cn_font.py --size 16 --font GameHanFont-16px.ttf --bin cn_font_big.bin --no-map
 """
 import argparse
 import json
@@ -39,22 +44,19 @@ def collect_chars(trans_path):
             continue
         for s in v.values():
             for ch in s:
-                # CJK 统一表意文字 + 常用中文标点
                 if ("\u4e00" <= ch <= "\u9fff") or ch in "，。、；：！？（）《》“”‘’…—·":
                     chars.add(ch)
     return sorted(chars)
 
 
-def find_font(explicit=None):
+def find_font(explicit=None, size=8):
     if explicit and os.path.exists(explicit):
         return explicit
+    prefer = "GameHanFont-16px.ttf" if size == 16 else "GameHanFont-8px.ttf"
     candidates = [
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/simsun.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
+        os.path.join(HERE, prefer),
+        "C:/Users/Administrator/Downloads/" + prefer,
+        os.path.join(HERE, "GameHanFont-8px.ttf"),
     ]
     for c in candidates:
         if os.path.exists(c):
@@ -62,35 +64,39 @@ def find_font(explicit=None):
     return None
 
 
-def glyph_bitmap(ch, font, size=16, px_size=14, baseline=False):
-    """返回 16x16 的 1bpp 点阵：32 字节，每 2 字节为一行（高 8 位在前）。
+def glyph_bitmap(ch, font, size=8, shadow=3):
+    """返回 size×size 的 4bpp 点阵：每行 size/2 字节，共 size*size/2 字节。
 
-    baseline=True 时用固定原点 (0,0) 渲染，保证所有字共享同一基线，
-    适合专为 16x16 网格设计的点阵字体（如 GameHanFont-16px.ttf）。
-    baseline=False 时按每字墨迹 bbox 居中，适合一般轮廓字体。
+    在 size 字号下原生渲染（不缩放），主笔画 idx2 白 + 右下 1px idx3 深灰投影。
     """
     img = Image.new("L", (size, size), 0)
     draw = ImageDraw.Draw(img)
-    if baseline:
-        draw.text((0, 0), ch, font=font, fill=255)
-    else:
-        # 用 bbox 精确居中墨迹，避免不同字体的基线/度量偏移
-        box = draw.textbbox((0, 0), ch, font=font)
-        gw, gh = box[2] - box[0], box[3] - box[1]
-        ox = (size - gw) // 2 - box[0]
-        oy = (size - gh) // 2 - box[1]
-        draw.text((ox, oy), ch, font=font, fill=255)
-    out = bytearray()
+    draw.text((0, 0), ch, font=font, fill=255)
+    core = [[1 if img.getpixel((x, y)) >= 128 else 0 for x in range(size)]
+            for y in range(size)]
+
+    grid = [[0] * size for _ in range(size)]
     for y in range(size):
-        hi = lo = 0
         for x in range(size):
-            if img.getpixel((x, y)) >= 128:
-                if x < 8:
-                    hi |= 1 << (7 - x)
-                else:
-                    lo |= 1 << (15 - x)
-        out.append(hi)
-        out.append(lo)
+            if core[y][x]:
+                grid[y][x] = 2
+    if shadow:
+        for y in range(size):
+            for x in range(size):
+                if not core[y][x]:
+                    continue
+                if y + 1 < size and not core[y + 1][x] and not grid[y + 1][x]:
+                    grid[y + 1][x] = shadow
+                if x + 1 < size and not core[y][x + 1] and not grid[y][x + 1]:
+                    grid[y][x + 1] = shadow
+
+    out = bytearray()
+    row_bytes = size // 2
+    for y in range(size):
+        for bx in range(row_bytes):
+            hi = grid[y][bx * 2]
+            lo = grid[y][bx * 2 + 1]
+            out.append((hi << 4) | lo)
     return bytes(out)
 
 
@@ -98,49 +104,69 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trans", default=os.path.join(HERE, "translations.json"))
     ap.add_argument("--font", default=None)
-    ap.add_argument("--size", type=int, default=16, help="点阵边长（默认16=2x2 tile）")
-    ap.add_argument("--px", type=int, default=14, help="字体像素大小（默认14）")
-    ap.add_argument("--baseline", action="store_true",
-                    help="统一基线模式：固定原点(0,0)渲染，适合16x16点阵专用字体")
+    ap.add_argument("--size", type=int, default=8, help="点阵边长：8（紧凑区）或 16（菜单）")
+    ap.add_argument("--shadow", type=int, default=3,
+                    help="右下投影调色板索引（默认3=深灰#525252；0=关闭）")
+    ap.add_argument("--bin", default=None, help="输出字库文件名（默认按 size 决定）")
+    ap.add_argument("--no-map", action="store_true",
+                    help="不重写 cn_font_map.h（生成第二套字库时使用）")
     args = ap.parse_args()
 
-    font_path = find_font(args.font)
+    font_path = find_font(args.font, args.size)
     if not font_path:
-        sys.exit("未找到中文字体，请用 --font 指定一个 .ttf/.ttc/.otf 路径")
-    print("使用字体:", font_path, "| baseline:", args.baseline, "| size:", args.size, "px:", args.px)
+        sys.exit("未找到点阵字体，请用 --font 指定路径")
+    bin_name = args.bin or ("cn_font_big.bin" if args.size == 16 else "cn_font.bin")
+    print("使用字体:", font_path, "| size:", args.size, "| shadow:", args.shadow,
+          "| bin:", bin_name)
 
-    font = ImageFont.truetype(font_path, args.px)
+    font = ImageFont.truetype(font_path, args.size)
     chars = collect_chars(args.trans)
     print("字符数:", len(chars))
 
+    clipped = [ch for ch in chars if any(v < 0 or v > args.size for v in font.getbbox(ch))]
+    if clipped:
+        print("警告：以下字符可能越界:", "".join(clipped))
+
+    bytes_per_glyph = args.size * args.size // 2  # 4bpp
     bin_data = bytearray()
     mapping = []
     for idx, ch in enumerate(chars):
-        bin_data += glyph_bitmap(ch, font, args.size, args.px, args.baseline)
+        bin_data += glyph_bitmap(ch, font, args.size, args.shadow)
         mapping.append((ord(ch), idx))
 
-    with open(os.path.join(HERE, "cn_font.bin"), "wb") as f:
+    with open(os.path.join(HERE, bin_name), "wb") as f:
         f.write(bin_data)
 
-    with open(os.path.join(HERE, "cn_font_bin.h"), "w", encoding="utf-8") as f:
-        f.write("#pragma once\n")
-        f.write("// 由 gen_cn_font.py 自动生成，请勿手工编辑\n")
-        f.write("#include <cstddef>\n")
-        f.write("extern const unsigned char cn_font_bin[];\n")
-        f.write("extern const unsigned int cn_font_bin_size;\n")
+    if args.size == 16:
+        with open(os.path.join(HERE, "cn_font_big_bin.h"), "w", encoding="utf-8") as f:
+            f.write("#pragma once\n")
+            f.write("// 由 gen_cn_font.py --size 16 自动生成，请勿手工编辑\n")
+            f.write("#include <cstddef>\n")
+            f.write("extern const unsigned char cn_font_big_bin[];\n")
+            f.write("extern const unsigned int cn_font_big_bin_size;\n")
+    else:
+        with open(os.path.join(HERE, "cn_font_bin.h"), "w", encoding="utf-8") as f:
+            f.write("#pragma once\n")
+            f.write("// 由 gen_cn_font.py 自动生成，请勿手工编辑\n")
+            f.write("#include <cstddef>\n")
+            f.write("extern const unsigned char cn_font_bin[];\n")
+            f.write("extern const unsigned int cn_font_bin_size;\n")
 
-    with open(os.path.join(HERE, "cn_font_map.h"), "w", encoding="utf-8") as f:
-        f.write("#pragma once\n")
-        f.write("// Unicode 码点 -> cn_font.bin 中的字形索引（每字形 32 字节）\n")
-        f.write("#include <unordered_map>\n")
-        f.write("static const std::unordered_map<unsigned int, int> cn_glyph_map = {\n")
-        for cp, idx in mapping:
-            f.write(f"    {{0x{cp:04X}, {idx}}},\n")
-        f.write("};\n")
-        f.write(f"static const int CN_FONT_SIZE = {args.size};\n")
-        f.write(f"static const int CN_FONT_BYTES_PER_GLYPH = {args.size * args.size // 8};\n")
+    if not args.no_map:
+        with open(os.path.join(HERE, "cn_font_map.h"), "w", encoding="utf-8") as f:
+            f.write("#pragma once\n")
+            f.write("// Unicode 码点 -> 字库字形索引（8x8 与 16x16 共用同一映射顺序）\n")
+            f.write("#include <unordered_map>\n")
+            f.write("static const std::unordered_map<unsigned int, int> cn_glyph_map = {\n")
+            for cp, idx in mapping:
+                f.write(f"    {{0x{cp:04X}, {idx}}},\n")
+            f.write("};\n")
+            f.write("static const int CN_FONT_SIZE = 8;\n")
+            f.write("static const int CN_FONT_BYTES_PER_GLYPH = 32;\n")
+            f.write("static const int CN_BIG_FONT_SIZE = 16;\n")
+            f.write("static const int CN_BIG_FONT_BYTES_PER_GLYPH = 128;\n")
 
-    print("生成完成: cn_font.bin (%d 字节), cn_font_bin.h, cn_font_map.h" % len(bin_data))
+    print("生成完成: %s (%d 字节)" % (bin_name, len(bin_data)))
 
 
 if __name__ == "__main__":
