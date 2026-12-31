@@ -12,41 +12,39 @@ jobs:
       - name: Checkout (含汉化补丁)
         uses: actions/checkout@v4
 
-      - name: 安装构建工具
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xxd zstd python3-pip cmake pkg-config
-          pip3 install -U meson ninja
-
-      - name: 提取 devkitA64 官方工具链
-        run: |
-          set -x
-          docker pull devkitpro/devkita64:20240604
-          docker create --name dkp devkitpro/devkita64:20240604
-          sudo docker cp dkp:/opt/devkitpro /opt
-          docker rm dkp
-          ls /opt/devkitpro
-          echo "DEVKITPRO=/opt/devkitpro" >> $GITHUB_ENV
-          echo "DEVKITA64=/opt/devkitpro/devkitA64" >> $GITHUB_ENV
-          echo "/opt/devkitpro/tools/bin" >> $GITHUB_PATH
-
       - name: 拉取 Apotris 完整源码与子模块
         run: |
+          set -ex
           git clone --depth 1 --recurse-submodules https://gitea.com/akouzoukos/apotris.git apotris
           cd apotris
           git submodule update --init --recursive --depth 1 || true
 
       - name: 应用汉化补丁
         run: |
+          set -ex
           cp -f patch/* ./
           python3 apply_translation.py --src apotris
 
-      - name: 编译 Apotris.nro
+      - name: 在 devkitA64 官方容器内编译 Apotris.nro
         run: |
-          cd apotris
-          meson setup --cross-file=meson/switch.ini build-switch
-          meson compile -C build-switch
-          find build-switch -name 'Apotris.nro' -exec cp {} ../Apotris-CN.nro \;
+          set -ex
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work/apotris \
+            -e DEVKITPRO=/opt/devkitpro \
+            -e DEVKITA64=/opt/devkitpro/devkitA64 \
+            -e PATH="/opt/devkitpro/tools/bin:/opt/devkitpro/devkitA64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            devkitpro/devkita64:20240604 \
+            bash -lc '
+              set -ex
+              sed -i "/devkitpro/d" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip ninja-build xxd zstd cmake pkg-config
+              pip3 install -U --break-system-packages meson || pip3 install -U meson
+              meson setup --cross-file=meson/switch.ini build-switch
+              meson compile -C build-switch
+              find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
+            '
 
       - name: 上传成品
         uses: actions/upload-artifact@v4
