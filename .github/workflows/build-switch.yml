@@ -1,5 +1,9 @@
 name: Build Apotris CN (Switch)
 
+# 在 GitHub 云端（海外 IP）用官方 devkitA64 容器编译汉化版 Apotris.nro。
+# 不依赖 apt.devkitpro.org，也不需要把工具链拷到宿主机。
+# 触发方式：Push 到 main，或在 Actions 页面手动点 Run workflow。
+
 on:
   workflow_dispatch:
   push:
@@ -37,7 +41,7 @@ jobs:
             devkitpro/devkita64:20240604 \
             bash -lc '
               set -ex
-              sed -i "/devkitpro/d" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+              sed -i '/devkitpro/d' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip ninja-build xxd zstd cmake pkg-config
               pip3 install -U --break-system-packages meson || pip3 install -U meson
