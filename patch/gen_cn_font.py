@@ -102,6 +102,28 @@ def glyph_bitmap(ch, font, size=8, shadow=3, ink=2):
     return bytes(out)
 
 
+def gen_ascii_font(font, out_path, ink=4, shadow=3, tiles=116):
+    """用同一份 8px 点阵字体生成 ASCII 字库，替换原版 data/font1tiles.bin。
+
+    tile i 对应 codepoint (i + 33)，与 text_cn.cpp 的
+    font1tiles_bin[(character - 1) * 32]（character = codepoint - 32）一致。
+    主笔画 ink、右下 1px 投影 shadow 与 8px 中文完全相同，从而实现
+    中文 / 英文 / 数字 100% 同源同色同阴影。
+    """
+    bin_data = bytearray()
+    for i in range(tiles):
+        cp = i + 33
+        if cp < 127:
+            bin_data += glyph_bitmap(chr(cp), font, 8, shadow, ink)
+        else:
+            # 127..148 扩展区游戏几乎不用，留空
+            bin_data += bytes(32)
+    with open(out_path, "wb") as f:
+        f.write(bin_data)
+    print("生成 ASCII 字库:", out_path, len(bin_data), "字节", tiles, "tiles",
+          "| ink:", ink, "| shadow:", shadow)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trans", default=os.path.join(HERE, "translations.json"))
@@ -114,6 +136,8 @@ def main():
     ap.add_argument("--bin", default=None, help="输出字库文件名（默认按 size 决定）")
     ap.add_argument("--no-map", action="store_true",
                     help="不重写 cn_font_map.h（生成第二套字库时使用）")
+    ap.add_argument("--ascii-out", default=None,
+                    help="用同一字体生成统一 ASCII 字库（替换 font1tiles.bin）")
     args = ap.parse_args()
 
     font_path = find_font(args.font, args.size)
@@ -125,6 +149,10 @@ def main():
           "| ink:", ink, "| bin:", bin_name)
 
     font = ImageFont.truetype(font_path, args.size)
+    if args.ascii_out:
+        gen_ascii_font(font, args.ascii_out, ink=ink, shadow=args.shadow)
+        return
+
     chars = collect_chars(args.trans)
     print("字符数:", len(chars))
 
