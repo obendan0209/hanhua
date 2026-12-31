@@ -97,10 +97,37 @@ static bool isCjk(unsigned int cp) {
     return it != cn_glyph_map.end();
 }
 
-// 运行时翻译：仅当整串精确匹配翻译表时替换，否则原样返回
+// 运行时翻译：精确匹配优先；再处理两类拼接串：
+//   "Settings > Video"  -> "设置 > 视频"（路径按 " > " 分段）
+//   "Score: 216"        -> "得分：216"（统计/提示行按 "Key:" 前缀替换，保留动态值）
+static std::string cn_lookup(const std::string& s) {
+    auto it = cn_translations.find(s);
+    return (it != cn_translations.end()) ? it->second : s;
+}
+
 static std::string cn_translate(const std::string& str) {
     auto it = cn_translations.find(str);
     if (it != cn_translations.end()) return it->second;
+
+    const std::string sep = " > ";
+    size_t p = str.find(sep);
+    if (p != std::string::npos) {
+        std::string l = str.substr(0, p), r = str.substr(p + sep.size());
+        std::string tl = cn_lookup(l), tr = cn_lookup(r);
+        if (tl != l || tr != r) return tl + sep + tr;
+    }
+
+    size_t c = str.find(": ");
+    if (c == std::string::npos) c = str.find(':');
+    if (c != std::string::npos) {
+        std::string key = str.substr(0, c + 1);  // 含冒号，如 "Score:"
+        auto kit = cn_translations.find(key);
+        if (kit != cn_translations.end()) {
+            std::string rest = str.substr(c + 1);
+            if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+            return kit->second + rest;
+        }
+    }
     return str;
 }
 

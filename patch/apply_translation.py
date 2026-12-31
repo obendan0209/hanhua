@@ -129,6 +129,8 @@ def install_to_src(src):
 
     # 4. 菜单大字 UI 补丁（精确替换 + 断言）
     patch_big_menu(src)
+    # 5. 设置页（OptionListScene）16x16 大字补丁
+    patch_option_list(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -179,14 +181,16 @@ def patch_big_menu(src):
                  "                            palette, priority);",
                  "menu.h: show(scale) size")
 
-    # setTextSlow 的 clearSpriteTiles（tall 时 24 tiles）
+    # setTextSlow 的 clearSpriteTiles（tall 时：big 5 sprite = 40 tiles，否则 3 sprite = 24 tiles）
     replace_once(menu_h,
                  "            clearSpriteTiles(startTiles, (big) ? 20 : 12, 0);\n",
-                 "            clearSpriteTiles(startTiles, tall ? 24 : ((big) ? 20 : 12), 0);\n",
+                 "            clearSpriteTiles(startTiles,\n"
+                 "                             tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 0);\n",
                  "menu.h: setTextSlow clear0")
     replace_once(menu_h,
                  "        clearSpriteTiles(startTiles, (big) ? 20 : 12, 1);\n",
-                 "        clearSpriteTiles(startTiles, tall ? 24 : ((big) ? 20 : 12), 1);\n",
+                 "        clearSpriteTiles(startTiles,\n"
+                 "                         tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);\n",
                  "menu.h: setTextSlow clear1")
 
     # slowPrint：tall 用大字宽度与绘制（滚动文字本身 tall=false，保持一致）
@@ -210,7 +214,7 @@ def patch_big_menu(src):
                   "    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);\n"
                   "\n"
                   "    clearSpriteTiles(startTiles,\n"
-                  "                     tall ? 24 : ((big) ? 20 : 12), 1);\n"
+                  "                     tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);\n"
                   "\n"
                   "    if (tall) naprintSpriteBig(text, startTiles);\n"
                   "    else naprintSprite(text, startTiles);",
@@ -266,6 +270,74 @@ def patch_big_menu(src):
                     "    startY = 40;",
                     "    startY = 32;",
                     "scene.cpp: SimpleListScene startY")
+
+
+def patch_option_list(src):
+    """把设置页 OptionListScene 的标签与选项值也升为 16x16 大字。
+    行距保持 16px（16px 字刚好占满），tile 区间重排到 256..900 无重叠；
+    底部滚动说明保持 8x8（tall=false）。全部替换限定在函数范围内，不误伤主菜单。
+    """
+    scene_cpp = os.path.join(src, "source", "scene.cpp")
+
+    # --- OptionListScene::init：两类 WordSprite 升 tall 并重排 tile ---
+    replace_in_func(scene_cpp, "void OptionListScene::init() {",
+                    "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
+                    "        wordSprites[i] = new WordSprite(i, 32 + i * 3, 256 + i * 12);",
+                    "    for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
+                    "        wordSprites[i] = new WordSprite(i, 32 + i * 3, 256 + i * 24);\n"
+                    "        wordSprites[i]->setTall(true);\n"
+                    "    }",
+                    "scene.cpp: OptionListScene wordSprites tall")
+    replace_in_func(scene_cpp, "void OptionListScene::init() {",
+                    "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
+                    "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
+                    "                                   512 + i * 20, true);",
+                    "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
+                    "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
+                    "                                   560 + i * 40, true);\n"
+                    "        labels[i]->setTall(true);",
+                    "scene.cpp: OptionListScene labels tall")
+    replace_in_func(scene_cpp, "void OptionListScene::init() {",
+                    "            new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3, 672 + i * 12);",
+                    "            new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3, 864 + i * 12);",
+                    "scene.cpp: OptionListScene scrollingText tile")
+
+    # --- OptionListScene::draw：选项值宽度用大字、光标 y、滚动说明清 tile 起点 ---
+    replace_in_func(scene_cpp, "void OptionListScene::draw() {",
+                    "        const int x = (endX) * 8 - getVariableWidth(opt);",
+                    "        const int x = (endX) * 8 - getVariableWidthBig(opt);",
+                    "scene.cpp: OptionListScene draw width")
+    replace_in_func(scene_cpp, "void OptionListScene::draw() {",
+                    "                int x = startX - ((8) + offset + 4) - 4;\n"
+                    "\n"
+                    "                sprite_set_pos(cursorSprites[i], x, y - 5);",
+                    "                int x = startX - ((8) + offset + 4) - 4;\n"
+                    "\n"
+                    "                sprite_set_pos(cursorSprites[i], x, y - 1);",
+                    "scene.cpp: OptionListScene cursor y")
+    replace_in_func(scene_cpp, "void OptionListScene::draw() {",
+                    "        clearSpriteTiles(672, 144, 1);",
+                    "        clearSpriteTiles(864, 144, 1);",
+                    "scene.cpp: OptionListScene draw clear")
+
+    # --- OptionListScene::update：滚动说明清 tile 起点 ---
+    replace_in_func(scene_cpp, "void OptionListScene::update() {",
+                    "            clearSpriteTiles(672, scrollTextLength / 8 + 1, 1);",
+                    "            clearSpriteTiles(864, scrollTextLength / 8 + 1, 1);",
+                    "scene.cpp: OptionListScene update clear")
+
+    # --- OptionListScene::deinit：扩大清理范围覆盖 256..900 ---
+    replace_in_func(scene_cpp, "void OptionListScene::deinit() {",
+                    "    clearSpriteTiles(256, 256, 1);",
+                    "    clearSpriteTiles(256, 644, 1);",
+                    "scene.cpp: OptionListScene deinit clear")
+
+    # --- OptionListScene::showPath：路径标题宽度按大字算 count（wordSprites 已 tall，
+    #     每个 wordSprite 仍是 3 个 32px sprite = 96px 宽，x 步进 i*12*8 不变） ---
+    replace_in_func(scene_cpp, "void OptionListScene::showPath() {",
+                    "    int width = getVariableWidth(p) >> 3;",
+                    "    int width = getVariableWidthBig(p) >> 3;",
+                    "scene.cpp: OptionListScene showPath width")
 
 
 def main():
