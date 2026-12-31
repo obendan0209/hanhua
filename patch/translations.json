@@ -169,7 +169,10 @@
     "Finesse Training": "手法训练",
     "DON'T SAVE": "不保存",
     "Test:": "测试：",
-    "Hide Options: ": "隐藏选项："
+    "Hide Options: ": "隐藏选项：",
+    "Press Any": "请按",
+    "Button": "任意键",
+    "DEBUG BUILD": "调试版本"
   },
   "stats": {
     "Lines Sent": "发送行数",
@@ -402,9 +405,9 @@
     "Diagnostics:": "诊断：",
     "Scaling mode:": "缩放模式：",
     "Hide Options: R": "隐藏选项：R",
-    "DAS": "DAS",
-    "ARR": "ARR",
-    "SDF": "SDF"
+    "DAS": "连发延迟",
+    "ARR": "连发速率",
+    "SDF": "软降连发"
   },
   "settings_values": {
     "ON": "开",
