@@ -41,7 +41,7 @@ jobs:
             devkitpro/devkita64:20240604 \
             bash -lc '
               set -ex
-              sed -i '/devkitpro/d' /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+              sed -i "/devkitpro/d" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-pip ninja-build xxd zstd cmake pkg-config
               pip3 install -U --break-system-packages meson || pip3 install -U meson
