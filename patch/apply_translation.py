@@ -289,13 +289,16 @@ def patch_option_list(src):
                     "    }",
                     "scene.cpp: OptionListScene wordSprites tall")
     replace_in_func(scene_cpp, "void OptionListScene::init() {",
+                    "    for (int i = 0; i < 7; i++)\n"
                     "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
                     "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
                     "                                   512 + i * 20, true);",
+                    "    for (int i = 0; i < 7; i++) {\n"
                     "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
                     "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
                     "                                   560 + i * 40, true);\n"
-                    "        labels[i]->setTall(true);",
+                    "        labels[i]->setTall(true);\n"
+                    "    }",
                     "scene.cpp: OptionListScene labels tall")
     replace_in_func(scene_cpp, "void OptionListScene::init() {",
                     "            new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3, 672 + i * 12);",
