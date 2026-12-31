@@ -105,31 +105,60 @@ static std::string cn_lookup(const std::string& s) {
     return (it != cn_translations.end()) ? it->second : s;
 }
 
-static std::string cn_translate(const std::string& str) {
-    auto it = cn_translations.find(str);
+// 核心查表：精确匹配 -> " > " 路径分段 -> "Key:" 冒号前缀（保留动态值）
+static std::string cn_core(const std::string& s) {
+    auto it = cn_translations.find(s);
     if (it != cn_translations.end()) return it->second;
 
     const std::string sep = " > ";
-    size_t p = str.find(sep);
+    size_t p = s.find(sep);
     if (p != std::string::npos) {
-        std::string l = str.substr(0, p), r = str.substr(p + sep.size());
+        std::string l = s.substr(0, p), r = s.substr(p + sep.size());
         std::string tl = cn_lookup(l), tr = cn_lookup(r);
         if (tl != l || tr != r) return tl + sep + tr;
     }
 
-    size_t c = str.find(": ");
-    if (c == std::string::npos) c = str.find(':');
+    size_t c = s.find(": ");
+    if (c == std::string::npos) c = s.find(':');
     if (c != std::string::npos) {
-        std::string key = str.substr(0, c + 1);  // 含冒号，如 "Score:"
+        std::string key = s.substr(0, c + 1);  // 含冒号，如 "Score:"
         auto kit = cn_translations.find(key);
         if (kit != cn_translations.end()) {
-            std::string rest = str.substr(c + 1);
+            std::string rest = s.substr(c + 1);
             if (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
             return kit->second + rest;
         }
     }
+    return s;
+}
+
+// 运行时翻译：先按 cn_core 查表；若未命中，再剥离首尾光标/括号包裹
+// （如 "<Normal>"、"[Right]"、" Normal>"、"<MID"），翻译内核后原样拼回包裹符。
+// 这样选项值在带 "< >" 选择光标或 "[ ]" 按键括号时仍能正确汉化。
+static std::string cn_translate(const std::string& str) {
+    std::string r = cn_core(str);
+    if (r != str) return r;
+
+    size_t b = 0, e = str.size();
+    std::string pre, post;
+    while (b < e && (str[b] == '<' || str[b] == '[' || str[b] == ' ')) {
+        pre += str[b];
+        b++;
+    }
+    while (e > b && (str[e - 1] == '>' || str[e - 1] == ']' || str[e - 1] == ' ')) {
+        post = str[e - 1] + post;
+        e--;
+    }
+    if (b < e && (!pre.empty() || !post.empty())) {
+        std::string core = str.substr(b, e - b);
+        std::string tcore = cn_core(core);
+        if (tcore != core) return pre + tcore + post;
+    }
     return str;
 }
+
+// 供 menu.h 的 setTextSlow 翻译整句滚动说明（逐字符绘制前先整句翻译）
+std::string cnTranslate(std::string str) { return cn_translate(str); }
 
 // 为 aprintColor 分配 1 个 8x8 tile 并绘制一个 8x8 汉字，
 // 返回起始 tile 索引（clearText 会统一回收 allocateStart 之后的动态 tile）。

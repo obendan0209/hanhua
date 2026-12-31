@@ -17,7 +17,7 @@
     "Website": "官网",
     "Wiki": "维基",
     "Donate": "捐赠",
-    "Discord": "Discord 社群"
+    "Discord": "社群"
   },
   "menu_settings": {
     "Graphics": "画面",
@@ -166,7 +166,10 @@
     "Difficulty": "难度",
     "Minutes": "分钟",
     "Lines Cleared": "消除行数",
-    "Finesse Training": "手法训练"
+    "Finesse Training": "手法训练",
+    "DON'T SAVE": "不保存",
+    "Test:": "测试：",
+    "Hide Options: ": "隐藏选项："
   },
   "stats": {
     "Lines Sent": "发送行数",
@@ -216,7 +219,23 @@
     "3rd": "第 3 名",
     "4th": "第 4 名",
     "5th": "第 5 名",
-    "Place": "名次"
+    "Place": "名次",
+    "Play Time": "游玩时间",
+    "Games Started": "开局数",
+    "Games Completed": "完成局数",
+    "Singles": "单行",
+    "Doubles": "双行",
+    "Triples": "三行",
+    "Quads": "四行",
+    "T-Spins": "T 旋转",
+    "Perfect Clears": "完美消除",
+    "Times Held": "暂存次数",
+    "Max Streak": "最长连消",
+    "Max Combo": "最高连击",
+    "Max MultiClear": "最大多行消",
+    "Max Cascade": "最大连锁",
+    "Max Secret Grade": "最高隐藏评级",
+    "Highest Level": "最高等级"
   },
   "descriptions": {
     "Try to get the best score as the game gets faster and faster.": "随着速度不断加快，努力获得最高分。",
@@ -382,7 +401,10 @@
     "Menu:": "菜单：",
     "Diagnostics:": "诊断：",
     "Scaling mode:": "缩放模式：",
-    "Hide Options: R": "隐藏选项：R"
+    "Hide Options: R": "隐藏选项：R",
+    "DAS": "DAS",
+    "ARR": "ARR",
+    "SDF": "SDF"
   },
   "settings_values": {
     "ON": "开",
@@ -460,5 +482,39 @@
     "Total:": "总计：",
     "Press ": "按 ",
     "Hold ": "按住 "
+  },
+  "controls": {
+    "Move Left": "左移",
+    "Move Right": "右移",
+    "Rotate Left": "左转",
+    "Rotate Right": "右转",
+    "Rotate 180": "180°旋转",
+    "Soft Drop": "软降",
+    "Hard Drop": "硬降",
+    "Hold": "暂存",
+    "Activate Zone": "激活区域",
+    "Up": "上",
+    "Down": "下",
+    "Left": "左",
+    "Right": "右",
+    "Confirm": "确认",
+    "Cancel": "取消",
+    "Pause": "暂停",
+    "Restart": "重开",
+    "Special 1": "特殊 1",
+    "Special 2": "特殊 2",
+    "Special 3": "特殊 3",
+    "L.Left": "摇杆左",
+    "L.Up": "摇杆上",
+    "L.Right": "摇杆右",
+    "L.Down": "摇杆下",
+    "R.Left": "右摇杆左",
+    "R.Up": "右摇杆上",
+    "R.Right": "右摇杆右",
+    "R.Down": "右摇杆下",
+    "L3": "L3",
+    "R3": "R3",
+    "ZL": "ZL",
+    "ZR": "ZR"
   }
 }

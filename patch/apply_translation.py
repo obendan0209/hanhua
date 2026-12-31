@@ -113,6 +113,12 @@ def install_to_src(src):
         shutil.copyfile(os.path.join(HERE, h), os.path.join(data_dir, h))
     print("安装: data/cn_font.bin + cn_font_big.bin + 4 个头文件")
 
+    # 2b. 统一数字/ASCII 阴影：把原版 font1tiles.bin 的四边全包围 idx3 阴影
+    #     改为与中文一致的右下 1px 投影（保留 idx2/idx4 主笔画）
+    shutil.copyfile(os.path.join(HERE, "font1tiles_cn.bin"),
+                    os.path.join(data_dir, "font1tiles.bin"))
+    print("覆盖: data/font1tiles.bin (右下投影阴影，与中文一致)")
+
     # 3. 在 data/meson.build 的 binary_files 列表中注册两个字库
     dmb = os.path.join(data_dir, "meson.build")
     txt = open(dmb, encoding="utf-8").read()
@@ -131,6 +137,12 @@ def install_to_src(src):
     patch_big_menu(src)
     # 5. 设置页（OptionListScene）16x16 大字补丁
     patch_option_list(src)
+    # 6. 底部滚动说明整句翻译 + UTF-8 逐字符步进
+    patch_scroll_translate(src)
+    # 7. 设置-画面（GraphicsScene）16x16 大字补丁
+    patch_graphics_scene(src)
+    # 8. 玩法选项页（PlayOptionScene）顶部汇总与排行榜行距
+    patch_play_options(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -341,6 +353,172 @@ def patch_option_list(src):
                     "    int width = getVariableWidth(p) >> 3;",
                     "    int width = getVariableWidthBig(p) >> 3;",
                     "scene.cpp: OptionListScene showPath width")
+
+
+def patch_scroll_translate(src):
+    """底部滚动说明（descriptions.cpp 的整句英文）此前逐字符调用 naprintSpriteOffset，
+    单字符无法匹配整句翻译表，导致全部显示英文。改为：
+      - setTextSlow 入口对整句做 cnTranslate，得到中文 text；
+      - slowPrint 按 UTF-8 完整字符（而非单字节）步进，确保中文点阵正确绘制。
+    """
+    text_h = os.path.join(src, "include", "text.h")
+    menu_h = os.path.join(src, "include", "menu.h")
+
+    # text.h 声明整句翻译函数
+    replace_once(text_h,
+                 "extern int getVariableWidth(std::string str);\n",
+                 "extern int getVariableWidth(std::string str);\n"
+                 "extern std::string cnTranslate(std::string str);\n",
+                 "text.h: cnTranslate")
+
+    # setTextSlow：整句翻译后再逐字符绘制
+    replace_once(menu_h,
+                 "    void setTextSlow(std::string _text) {\n"
+                 "        text = _text;",
+                 "    void setTextSlow(std::string _text) {\n"
+                 "        text = cnTranslate(_text);",
+                 "menu.h: setTextSlow 整句翻译")
+
+    # slowPrint：按 UTF-8 完整字符步进（1~4 字节），替换原 cursor++ 单字节步进
+    replace_once(menu_h,
+                 "                std::string c = text.substr(cursor, 1);\n"
+                 "\n"
+                 "                if (tall) naprintSpriteOffsetBig(c, startTiles, w);\n"
+                 "                else naprintSpriteOffset(c, startTiles, w);\n"
+                 "\n"
+                 "                w += tall ? getVariableWidthBig(c) : getVariableWidth(c);\n"
+                 "\n"
+                 "                cursor++;",
+                 "                unsigned char c0 = (unsigned char)text[cursor];\n"
+                 "                int clen = (c0 >= 0xF0) ? 4 : (c0 >= 0xE0) ? 3\n"
+                 "                           : (c0 >= 0xC0) ? 2 : 1;\n"
+                 "                std::string c = text.substr(cursor, clen);\n"
+                 "\n"
+                 "                if (tall) naprintSpriteOffsetBig(c, startTiles, w);\n"
+                 "                else naprintSpriteOffset(c, startTiles, w);\n"
+                 "\n"
+                 "                w += tall ? getVariableWidthBig(c) : getVariableWidth(c);\n"
+                 "\n"
+                 "                cursor += clen;",
+                 "menu.h: slowPrint UTF-8 步进")
+
+
+def patch_graphics_scene(src):
+    """设置-画面 GraphicsScene（screenGraphics.cpp，独立于 OptionListScene）
+    升为 16x16 大字。该场景含实时方块预览，占用 sprite tile 512..575，
+    箭头 sprite 占用 910..911，故文字 tile 区间需重排避开这两处：
+      - wordSprites[0..9] tall（24 tiles/个）：256 + i*24 = 256..495（<512 预览）
+      - wordSprites[10..11] tall（path 标题可能用到）：912 + (i-10)*24 = 912..959（>911 箭头）
+      - labels[0..6] tall big（40 tiles/个）：576 + i*40 = 576..855
+      - scrollingText[0..2] 8px（12 tiles/个）：864 + i*12 = 864..899（<910 箭头）
+    滚动说明 clear 用固定 44 tiles（864..907），不触碰 910 箭头；行距保持原版 16px。
+    """
+    sg = os.path.join(src, "source", "screenGraphics.cpp")
+
+    # --- init：wordSprites 全部升 tall，分两段避开 512..575 预览 ---
+    replace_in_func(sg, "void GraphicsScene::init() {",
+                    "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
+                    "        wordSprites[i] = new WordSprite(i, 32 + i * 3, 256 + i * 12);",
+                    "    for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
+                    "        int start = (i < 10) ? (256 + i * 24) : (912 + (i - 10) * 24);\n"
+                    "        wordSprites[i] = new WordSprite(i, 32 + i * 3, start);\n"
+                    "        wordSprites[i]->setTall(true);\n"
+                    "    }",
+                    "screenGraphics.cpp: GraphicsScene wordSprites tall")
+    # labels：576 + i*40（576..855），tall
+    replace_in_func(sg, "void GraphicsScene::init() {",
+                    "    for (int i = 0; i < 7; i++)\n"
+                    "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
+                    "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
+                    "                                   512 + 64 + i * 20, true);",
+                    "    for (int i = 0; i < 7; i++) {\n"
+                    "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
+                    "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
+                    "                                   576 + i * 40, true);\n"
+                    "        labels[i]->setTall(true);\n"
+                    "    }",
+                    "screenGraphics.cpp: GraphicsScene labels tall")
+    # scrollingText：864 + i*12（864..899，避开 910 箭头）
+    replace_in_func(sg, "void GraphicsScene::init() {",
+                    "        scrollingText[i] = new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3,\n"
+                    "                                          672 + 64 + i * 12);",
+                    "        scrollingText[i] = new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3,\n"
+                    "                                          864 + i * 12);",
+                    "screenGraphics.cpp: GraphicsScene scrollingText tile")
+
+    # --- draw：选项值宽度大字、光标 y、滚动清 tile 起点（固定 44，不碰箭头）---
+    replace_in_func(sg, "void GraphicsScene::draw() {",
+                    "            int x = (endX) * 8 - getVariableWidth(opt);",
+                    "            int x = (endX) * 8 - getVariableWidthBig(opt);",
+                    "screenGraphics.cpp: GraphicsScene draw width")
+    replace_in_func(sg, "void GraphicsScene::draw() {",
+                    "                    sprite_set_pos(cursorSprite, x, y - 5);",
+                    "                    sprite_set_pos(cursorSprite, x, y - 1);",
+                    "screenGraphics.cpp: GraphicsScene cursor y")
+    replace_in_func(sg, "void GraphicsScene::draw() {",
+                    "        clearSpriteTiles(672 + 64, 144, 1);",
+                    "        clearSpriteTiles(864, 44, 1);",
+                    "screenGraphics.cpp: GraphicsScene draw clear")
+
+    # --- update：滚动说明清 tile 起点（固定 44，不碰 910 箭头）---
+    replace_in_func(sg, "void GraphicsScene::update() {",
+                    "            clearSpriteTiles(672 + 64, scrollTextLength / 8 + 1, 1);",
+                    "            clearSpriteTiles(864, 44, 1);",
+                    "screenGraphics.cpp: GraphicsScene update clear")
+
+    # --- deinit：清理范围 256..511 与 576..907（避开 512..575 预览与 910 箭头）---
+    replace_in_func(sg, "void GraphicsScene::deinit() {",
+                    "        clearSpriteTiles(512 + 64 + i * 20, 20, 1);",
+                    "        clearSpriteTiles(576 + i * 40, 40, 1);",
+                    "screenGraphics.cpp: GraphicsScene deinit labels clear")
+    replace_in_func(sg, "void GraphicsScene::deinit() {",
+                    "    clearSpriteTiles(256, 256, 1);",
+                    "    clearSpriteTiles(256, 256, 1);\n"
+                    "    clearSpriteTiles(864, 44, 1);",
+                    "screenGraphics.cpp: GraphicsScene deinit scroll clear")
+
+    # 路径标题宽度按大字算（init 中 p 显示用 wordSprites，已 tall）
+    replace_in_func(sg, "void GraphicsScene::init() {",
+                    "    int width = getVariableWidth(p) >> 3;",
+                    "    int width = getVariableWidthBig(p) >> 3;",
+                    "screenGraphics.cpp: GraphicsScene init path width")
+
+
+def patch_play_options(src):
+    """PlayOptionScene（screenPlayOptions.cpp，马拉松等玩法选项页）：
+    顶部右上角汇总（wordSprites[6+i]，如 Level=1 / Type=普通 / Lines=150）与
+    排行榜行距仍是 8px，但 wordSprites/labels 已被 OptionListScene::init 升为
+    16px tall，导致「1 普通 150」挤在一起（图8）。改为 18px 行距并同步大字宽度。
+    """
+    spo = os.path.join(src, "source", "screenPlayOptions.cpp")
+
+    # 顶部汇总（onScore 分支，line ~628）：行距 8 -> 18，宽度大字
+    replace_in_func(spo, "void PlayOptionScene::draw() {",
+                    "            wordSprites[6 + i]->setText(option->getCurrentOption());\n"
+                    "            wordSprites[6 + i]->show(30 * 8 - 4 - wordSprites[6 + i]->width,\n"
+                    "                                     4 + i * 8, 14);",
+                    "            wordSprites[6 + i]->setText(option->getCurrentOption());\n"
+                    "            wordSprites[6 + i]->show(30 * 8 - 4 - wordSprites[6 + i]->width,\n"
+                    "                                     4 + i * 18, 14);",
+                    "screenPlayOptions.cpp: onScore 汇总行距")
+    # 排行榜行距 8 -> 18
+    replace_in_func(spo, "void PlayOptionScene::draw() {",
+                    "                const int y = startY + 8 * (1) * i + verticalOffset;",
+                    "                const int y = startY + 18 * i + verticalOffset;",
+                    "screenPlayOptions.cpp: 排行榜行距")
+    replace_in_func(spo, "void PlayOptionScene::draw() {",
+                    "                const int x = rightEdge - getVariableWidth(str);",
+                    "                const int x = rightEdge - getVariableWidthBig(str);",
+                    "screenPlayOptions.cpp: 排行榜宽度")
+    # 主选项列表宽度大字、光标 y
+    replace_in_func(spo, "void PlayOptionScene::draw() {",
+                    "            const int x = (endX) * 8 - getVariableWidth(opt);",
+                    "            const int x = (endX) * 8 - getVariableWidthBig(opt);",
+                    "screenPlayOptions.cpp: 选项列表宽度")
+    replace_in_func(spo, "void PlayOptionScene::draw() {",
+                    "                    sprite_set_pos(cursorSprites[i], x, y - 5);",
+                    "                    sprite_set_pos(cursorSprites[i], x, y - 1);",
+                    "screenPlayOptions.cpp: cursor y")
 
 
 def main():

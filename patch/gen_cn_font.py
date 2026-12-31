@@ -64,10 +64,12 @@ def find_font(explicit=None, size=8):
     return None
 
 
-def glyph_bitmap(ch, font, size=8, shadow=3):
+def glyph_bitmap(ch, font, size=8, shadow=3, ink=2):
     """返回 size×size 的 4bpp 点阵：每行 size/2 字节，共 size*size/2 字节。
 
-    在 size 字号下原生渲染（不缩放），主笔画 idx2 白 + 右下 1px idx3 深灰投影。
+    在 size 字号下原生渲染（不缩放），主笔画 ink + 右下 1px idx3 深灰投影。
+    8px 紧凑区用 ink=4（浅蓝灰 #cedee6），与游戏内 HUD 原版数字同色系；
+    16px 菜单大字用 ink=2（纯白），保证最大对比度。
     """
     img = Image.new("L", (size, size), 0)
     draw = ImageDraw.Draw(img)
@@ -79,7 +81,7 @@ def glyph_bitmap(ch, font, size=8, shadow=3):
     for y in range(size):
         for x in range(size):
             if core[y][x]:
-                grid[y][x] = 2
+                grid[y][x] = ink
     if shadow:
         for y in range(size):
             for x in range(size):
@@ -107,6 +109,8 @@ def main():
     ap.add_argument("--size", type=int, default=8, help="点阵边长：8（紧凑区）或 16（菜单）")
     ap.add_argument("--shadow", type=int, default=3,
                     help="右下投影调色板索引（默认3=深灰#525252；0=关闭）")
+    ap.add_argument("--ink", type=int, default=None,
+                    help="主笔画调色板索引（8px 默认 4=浅蓝灰与数字协调；16px 默认 2=纯白）")
     ap.add_argument("--bin", default=None, help="输出字库文件名（默认按 size 决定）")
     ap.add_argument("--no-map", action="store_true",
                     help="不重写 cn_font_map.h（生成第二套字库时使用）")
@@ -116,8 +120,9 @@ def main():
     if not font_path:
         sys.exit("未找到点阵字体，请用 --font 指定路径")
     bin_name = args.bin or ("cn_font_big.bin" if args.size == 16 else "cn_font.bin")
+    ink = args.ink if args.ink is not None else (2 if args.size == 16 else 4)
     print("使用字体:", font_path, "| size:", args.size, "| shadow:", args.shadow,
-          "| bin:", bin_name)
+          "| ink:", ink, "| bin:", bin_name)
 
     font = ImageFont.truetype(font_path, args.size)
     chars = collect_chars(args.trans)
@@ -131,7 +136,7 @@ def main():
     bin_data = bytearray()
     mapping = []
     for idx, ch in enumerate(chars):
-        bin_data += glyph_bitmap(ch, font, args.size, args.shadow)
+        bin_data += glyph_bitmap(ch, font, args.size, args.shadow, ink)
         mapping.append((ord(ch), idx))
 
     with open(os.path.join(HERE, bin_name), "wb") as f:
