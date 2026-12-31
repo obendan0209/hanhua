@@ -1,0 +1,61 @@
+name: Build Apotris CN (Switch)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-switch:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout (含汉化补丁)
+        uses: actions/checkout@v4
+
+      - name: 安装 devkitPro pacman
+        run: |
+          wget -q https://apt.devkitpro.org/install-devkitpro-pacman
+          chmod +x ./install-devkitpro-pacman
+          sudo ./install-devkitpro-pacman
+          sudo dkp-pacman -Sy --noconfirm
+
+      - name: 安装 devkitA64 + libnx + Switch portlibs
+        run: |
+          sudo dkp-pacman -S --noconfirm \
+            switch-dev \
+            switch-sdl2 switch-sdl2_mixer \
+            switch-libogg switch-libopus switch-libvorbisidec switch-mpg123 \
+            devkita64-cmake switch-pkg-config
+          echo "DEVKITPRO=/opt/devkitpro" >> $GITHUB_ENV
+          echo "DEVKITA64=/opt/devkitpro/devkitA64" >> $GITHUB_ENV
+          echo "/opt/devkitpro/tools/bin" >> $GITHUB_PATH
+
+      - name: 安装 meson / ninja / xxd / python
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xxd zstd python3-pip cmake pkg-config
+          sudo pip3 install -U meson ninja
+
+      - name: 拉取 Apotris 完整源码与子模块
+        run: |
+          git clone --depth 1 --recurse-submodules https://gitea.com/akouzoukos/apotris.git apotris
+          cd apotris
+          git submodule update --init --recursive --depth 1 || true
+
+      - name: 应用汉化补丁
+        run: |
+          cp -f patch/* ./
+          python3 apply_translation.py --src apotris
+
+      - name: 编译 Apotris.nro
+        run: |
+          cd apotris
+          meson setup --cross-file=meson/switch.ini -Db_lto=true -Db_lto_mode=thin build-switch
+          meson compile -C build-switch
+          find build-switch -name 'Apotris.nro' -exec cp {} ../Apotris-CN.nro \;
+
+      - name: 上传成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: Apotris-CN-Switch
+          path: Apotris-CN.nro
