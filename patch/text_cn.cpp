@@ -1,14 +1,15 @@
 /*
- * text_cn.cpp — Apotris 汉化版文字渲染（UTF-8 + 16x16 中文点阵）
+ * text_cn.cpp — Apotris 汉化版文字渲染（UTF-8 + 8x8 4bpp 中文点阵）
  *
  * 基于 v4.2.0 的 source/text.cpp 改造，保持 include/text.h 的全部函数签名不变，
  * 可直接替换 source/text.cpp 使用。
  *
  * 改造点：
  *   1. 新增 UTF-8 解码：ASCII 字符沿用原有 font1tiles_bin / font3x5 渲染；
- *      3 字节 UTF-8 序列（中文）经 cn_glyph_map 查表，用 cn_font_bin 的 16x16
- *      1bpp 点阵逐像素绘制，占 2x2 个 8x8 tile（宽 16px，高 16px）。
- *   2. getVariableWidth 支持中文宽度（16px）。
+ *      3 字节 UTF-8 序列（中文）经 cn_glyph_map 查表，用 cn_font_bin 的 8x8
+ *      4bpp 点阵逐像素绘制，占 1x1 个 8x8 tile（宽 8px，高 8px），与原版
+ *      英文同规格，不超 UI 行高；4bpp 灰阶（白主笔画 + 浅灰抗锯齿边缘）保证饱满清晰。
+ *   2. getVariableWidth 支持中文宽度（8px + 间距）。
  *   3. 所有绘制函数入口先调用 cn_translate() 做「英文 -> 中文」查表替换，
  *      因此无需改动 30 个 UI 源文件里的字符串字面量，也不会破坏
  *      descriptions.cpp 中 if (element == "Marathon") 这类内部 key 匹配。
@@ -34,10 +35,16 @@
 static int allocatedTiles = 0;
 const int allocateStart = 124;
 
-// 中文点阵在 font_pal.bin 调色板中的前景色索引（0 为透明）。
-// font_pal.bin: 0=黑/透明, 1=#888888灰, 2=#f8f8f8白, 3=#383838深灰。
-// 原版 ASCII 主笔画用像素值 2（白），故中文也用 2 保持一致，避免发黑看不清。
-static const int CN_INK = 2;
+// 中文点阵为 4bpp，与主调色板 fontPalettes[lightMode][1] 一致：
+//   0=透明, 2=#f8f8f8白(主笔画), 3=#505050深灰, 4=#c8d8e0浅灰(抗锯齿边缘)。
+// gen_cn_font.py 直接输出 2/4 灰阶值，逐像素写入即可，与原版英文 font1tiles_bin
+// 完全同规格、同样饱满清晰，且严格占 1x1 tile（8x8），不超 UI 行高。
+// 返回字形 bits 中 (px,py) 处像素的 4bpp 颜色值（高半字节在前）。
+static inline int cnGlyphPixel(const unsigned char* bits, int px, int py) {
+    const int rowBytes = CN_FONT_SIZE / 2;  // 8px x 4bit = 4 字节/行
+    const unsigned char b = bits[py * rowBytes + (px >> 1)];
+    return (px & 1) ? (b & 0xf) : (b >> 4);
+}
 
 class TextArea {
 public:
@@ -107,10 +114,10 @@ static int allocCjkTiles(unsigned int cp, int colorIndex) {
     const int base = textAllocateTile();  // 仅占 1 个 tile
 
     for (int j = 0; j < CN_FONT_SIZE; j++) {
-        const int hi = bits[j * 2];
         for (int k = 0; k < CN_FONT_SIZE; k++) {
-            if (!((hi >> (7 - k)) & 1)) continue;
-            setTilesetPixel(2, base, k, j, CN_INK);
+            const int color = cnGlyphPixel(bits, k, j);
+            if (!color) continue;
+            setTilesetPixel(2, base, k, j, color);
         }
     }
     return base;
@@ -261,7 +268,7 @@ int getVariableWidth(std::string str) {
     for (int i = 0; i < (int)str.size();) {
         Utf8Char u = decodeUtf8(str, i);
         if (isCjk(u.codepoint)) {
-            widthCount += CN_FONT_SIZE + fontGap;  // 汉字 16px + 间距
+            widthCount += CN_FONT_SIZE + fontGap;  // 汉字 8px + 间距
         } else if (u.codepoint < 128) {
             int c = u.codepoint - 32;
             widthCount += c ? (fontWidths[c][1] + fontGap) : spaceWidth;
@@ -297,14 +304,12 @@ void naprintColor(std::string str, int x, int y, int palette) {
             const unsigned char* bits =
                 &cn_font_bin[cn_glyph_map.at(u.codepoint) * CN_FONT_BYTES_PER_GLYPH];
             for (int py = 0; py < CN_FONT_SIZE; py++) {
-                const int hi = bits[py * 2], lo = bits[py * 2 + 1];
                 for (int px = 0; px < CN_FONT_SIZE; px++) {
-                    const bool on = (px < 8) ? ((hi >> (7 - px)) & 1)
-                                             : ((lo >> (15 - px)) & 1);
-                    if (!on) continue;
+                    const int color = cnGlyphPixel(bits, px, py);
+                    if (!color) continue;
                     const int cx = gx + px, cy = gy + py;
                     const int toy = allocatePosition + (cy >> 3) * tileW;
-                    setTilesetPixel(2, toy + (cx >> 3), cx & 0x7, cy & 0x7, CN_INK);
+                    setTilesetPixel(2, toy + (cx >> 3), cx & 0x7, cy & 0x7, color);
                 }
             }
             cursor += CN_FONT_SIZE + fontGap;
@@ -362,14 +367,12 @@ IWRAM_CODE void naprintSpriteOffset(std::string str, int tile, int col) {
             const unsigned char* bits =
                 &cn_font_bin[cn_glyph_map.at(u.codepoint) * CN_FONT_BYTES_PER_GLYPH];
             for (int py = 0; py < CN_FONT_SIZE; py++) {
-                const int hi = bits[py * 2], lo = bits[py * 2 + 1];
                 for (int px = 0; px < CN_FONT_SIZE; px++) {
-                    const bool on = (px < 8) ? ((hi >> (7 - px)) & 1)
-                                             : ((lo >> (15 - px)) & 1);
-                    if (!on) continue;
+                    const int color = cnGlyphPixel(bits, px, py);
+                    if (!color) continue;
                     const int cx = cursor + px;
                     setSpritePixel(tile, cx >> 3, py >> 3, tileW, cx & 0x7,
-                                   py & 0x7, CN_INK);
+                                   py & 0x7, color);
                 }
             }
             cursor += CN_FONT_SIZE + fontGap;
@@ -421,14 +424,12 @@ IWRAM_CODE void aprints(std::string str, int x, int y, int colorIndex) {
             const unsigned char* bits =
                 &cn_font_bin[cn_glyph_map.at(u.codepoint) * CN_FONT_BYTES_PER_GLYPH];
             for (int j = 0; j < CN_FONT_SIZE; j++) {
-                const int hi = bits[j * 2], lo = bits[j * 2 + 1];
                 for (int k = 0; k < CN_FONT_SIZE; k++) {
-                    const bool on = (k < 8) ? ((hi >> (7 - k)) & 1)
-                                            : ((lo >> (15 - k)) & 1);
-                    if (!on) continue;
+                    const int color = cnGlyphPixel(bits, k, j);
+                    if (!color) continue;
                     const int gx = x + w + k, gy = y + j;
                     const int tileIdx = textArea->tileId + (gy / 8) * rowSize + (gx / 8);
-                    setTilesetPixel(2, tileIdx, gx % 8, gy % 8, CN_INK);
+                    setTilesetPixel(2, tileIdx, gx % 8, gy % 8, color);
                 }
             }
             w += CN_FONT_SIZE;
@@ -469,14 +470,12 @@ IWRAM_CODE void aprintsSprite(std::string str, int x, int y, int tileId,
             const unsigned char* bits =
                 &cn_font_bin[cn_glyph_map.at(u.codepoint) * CN_FONT_BYTES_PER_GLYPH];
             for (int j = 0; j < CN_FONT_SIZE; j++) {
-                const int hi = bits[j * 2], lo = bits[j * 2 + 1];
                 for (int k = 0; k < CN_FONT_SIZE; k++) {
-                    const bool on = (k < 8) ? ((hi >> (7 - k)) & 1)
-                                            : ((lo >> (15 - k)) & 1);
-                    if (!on) continue;
+                    const int color = cnGlyphPixel(bits, k, j);
+                    if (!color) continue;
                     const int gx = x + w + k, gy = y + j;
                     setSpritePixel(tileId, gx / 8, gy / 8, tileWidth, gx % 8,
-                                   gy % 8, CN_INK);
+                                   gy % 8, color);
                 }
             }
             w += CN_FONT_SIZE;
