@@ -31,8 +31,8 @@ jobs:
 
       - name: 在 devkitA64 官方容器内编译 Apotris.nro
         run: |
-          set -ex
-          docker run --rm \
+          set -o pipefail
+          if ! docker run --rm \
             -v "$PWD:/work" \
             -w /work/apotris \
             -e DEVKITPRO=/opt/devkitpro \
@@ -50,7 +50,11 @@ jobs:
               meson setup --cross-file=meson/switch.ini build-switch
               meson compile -C build-switch
               find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
-            '
+            ' 2>&1 | tee /tmp/build.log; then
+            echo "::error::容器内编译失败，错误日志末尾："
+            tail -n 30 /tmp/build.log | sed 's/^/::error::/'
+            exit 1
+          fi
 
       - name: 上传成品
         uses: actions/upload-artifact@v4
