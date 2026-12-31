@@ -45,8 +45,8 @@ jobs:
               sed -i "s|http://deb.debian.org|http://archive.debian.org|g; s|http://security.debian.org|http://archive.debian.org|g" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
               echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99no-check-valid-until
               apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-pip xxd
-              pip3 install -U meson
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-pip xxd build-essential
+              pip3 install -U "meson<1.12"
               meson setup --cross-file=meson/switch.ini build-switch
               meson compile -C build-switch
               find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
