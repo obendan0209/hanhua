@@ -35,8 +35,9 @@ static int allocatedTiles = 0;
 const int allocateStart = 124;
 
 // 中文点阵在 font_pal.bin 调色板中的前景色索引（0 为透明）。
-// 若实机上中文颜色不对，可对照 font_pal.bin 调整此值（1~15）。
-static const int CN_INK = 1;
+// font_pal.bin: 0=黑/透明, 1=#888888灰, 2=#f8f8f8白, 3=#383838深灰。
+// 原版 ASCII 主笔画用像素值 2（白），故中文也用 2 保持一致，避免发黑看不清。
+static const int CN_INK = 2;
 
 class TextArea {
 public:
@@ -94,28 +95,22 @@ static std::string cn_translate(const std::string& str) {
     return str;
 }
 
-// 为 aprintColor 分配 2x2 个 8x8 tile 并绘制一个 16x16 汉字，
+// 为 aprintColor 分配 1 个 8x8 tile 并绘制一个 8x8 汉字，
 // 返回起始 tile 索引（clearText 会统一回收 allocateStart 之后的动态 tile）。
-// 四个子 tile 按 左上/右上/左下/右下 排列，供 tilemap 2x2 引用。
+// 8x8 与 ASCII 字高一致，不会撑破 UI 行高/框宽导致错位或半截。
 static int allocCjkTiles(unsigned int cp, int colorIndex) {
     auto it = cn_glyph_map.find(cp);
     if (it == cn_glyph_map.end()) return -1;
     const unsigned char* bits =
         &cn_font_bin[it->second * CN_FONT_BYTES_PER_GLYPH];
 
-    const int base = textAllocateTile();
-    textAllocateTile();
-    textAllocateTile();
-    textAllocateTile();  // 连续占用 4 个 tile
+    const int base = textAllocateTile();  // 仅占 1 个 tile
 
     for (int j = 0; j < CN_FONT_SIZE; j++) {
         const int hi = bits[j * 2];
-        const int lo = bits[j * 2 + 1];
         for (int k = 0; k < CN_FONT_SIZE; k++) {
-            const bool on = (k < 8) ? ((hi >> (7 - k)) & 1) : ((lo >> (15 - k)) & 1);
-            if (!on) continue;
-            const int subTile = base + (j / 8) * 2 + (k / 8);
-            setTilesetPixel(2, subTile, k % 8, j % 8, CN_INK);
+            if (!((hi >> (7 - k)) & 1)) continue;
+            setTilesetPixel(2, base, k, j, CN_INK);
         }
     }
     return base;
@@ -158,16 +153,13 @@ void aprintColor(std::string str, int x, int y, int palette) {
     for (int i = 0; i < (int)str.length();) {
         Utf8Char u = decodeUtf8(str, i);
         if (isCjk(u.codepoint)) {
-            // 中文：动态分配 2x2 tile 并在 tilemap 29 写入 4 个条目
+            // 中文：8x8 占 1 个 tile，与 ASCII 同宽同高
             int base = allocCjkTiles(u.codepoint, 15 - palette);
             if (base >= 0) {
                 const int pal = 15 - palette;
-                setTile(29, x + cursor,     y,     tileBuild(base,     false, false, pal));
-                setTile(29, x + cursor + 1, y,     tileBuild(base + 1, false, false, pal));
-                setTile(29, x + cursor,     y + 1, tileBuild(base + 2, false, false, pal));
-                setTile(29, x + cursor + 1, y + 1, tileBuild(base + 3, false, false, pal));
+                setTile(29, x + cursor, y, tileBuild(base, false, false, pal));
             }
-            cursor += 2;
+            cursor += 1;
         } else if (u.codepoint < 128) {
             setTile(29, x + cursor, y,
                     tileBuild(u.codepoint - 32, false, false, 15 - palette));
