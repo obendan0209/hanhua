@@ -160,6 +160,10 @@ def install_to_src(src):
     patch_countdown_big(src)
     # 16. 左上角统计/曲目按键提示与右下角「正在播放：曲目」16px 大字
     patch_game_hints_big(src)
+    # 17. 游戏结束画面（GAME OVER / 姓名录入 / DONE）16px 大字
+    patch_end_screen_big(src)
+    # 18. 电脑对战「开始」按钮 16px 且水平居中
+    patch_cpu_start_big(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -778,11 +782,13 @@ def patch_countdown_big(src):
                  "                !interrupted)\n"
                  "                sfx(SFX_GO);\n"
                  "        }\n",
-                 "        // 16px 大字倒计时提示：每帧清提示区避免残影/重复\n"
+                 "        // 16px 大字倒计时提示：清提示带（含左侧 Hold 框后残留），按字宽动态居中\n"
                  "        // aprintBig 的 palette 与 aprintColor 一致（0=主字体调色板15，1=次要14）\n"
-                 "        aprintClearArea(9, 9, 12, 4);\n"
+                 "        aprintClearArea(9, 9, 12, 1);\n"
+                 "        aprintClearArea(0, 10, 21, 3);\n"
                  "        if (timer < 2 * timerMax / 3) {\n"
-                 "            aprintBig(\"READY?\", 12, 10, 0);\n"
+                 "            int w = (getVariableWidthBig(\"READY?\") + 7) / 8;\n"
+                 "            aprintBig(\"READY?\", 15 - w / 2, 10, 0);\n"
                  "            if (timer == 1 && savefile->settings.announcer) {\n"
                  "                sfx(SFX_READY);\n"
                  "            }\n"
@@ -793,7 +799,8 @@ def patch_countdown_big(src):
                  "                break;\n"
                  "            }\n"
                  "        } else {\n"
-                 "            aprintBig(\"GO\", 13, 10, 0);\n"
+                 "            int w = (getVariableWidthBig(\"GO\") + 7) / 8;\n"
+                 "            aprintBig(\"GO\", 15 - w / 2, 10, 0);\n"
                  "            if (timer == 2 * timerMax / 3 && savefile->settings.announcer &&\n"
                  "                !interrupted)\n"
                  "                sfx(SFX_GO);\n"
@@ -998,6 +1005,106 @@ def patch_game_hints_big(src):
         aprintBig(trackName, tx / 8, 18, 0);
 """,
                  "menus.cpp: 正在播放/曲目名 16px 大字")
+
+
+def patch_end_screen_big(src):
+    """游戏结束画面改 16px 大字：
+      - showScore() 的 GAME OVER / CLEAR! / TIME! / YOU LOSE / YOU WIN! /
+        Lines Sent 标题用 aprintBig 居中显示（数值仍保持 8px 同源字库）
+      - main.cpp nameInput() 的 New Record / Name: / Room pass: /
+        Pick a unique room / to join/create / DONE / 姓名输入与光标同步 16px
+    """
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+    main_cpp = os.path.join(src, "source", "main.cpp")
+
+    replace_once(menus_cpp,
+"void showScore() {\n",
+"""void showScore() {
+    auto bigTitle = [](const char* str, int y) {
+        int w = (getVariableWidthBig(str) + 7) / 8;
+        aprintBig(str, 15 - w / 2, y, 0);
+    };
+""",
+                 "menus.cpp: showScore 16px 标题辅助")
+
+    for old, new, label in [
+        ('aprint("YOU LOSE", 11, 3);', 'bigTitle("YOU LOSE", 3);', "YOU LOSE"),
+        ('aprint("YOU WIN!", 11, 3);', 'bigTitle("YOU WIN!", 3);', "YOU WIN!"),
+        ('aprint("Lines Sent", 10, 7);', 'bigTitle("Lines Sent", 7);', "Lines Sent"),
+    ]:
+        replace_once(menus_cpp, old, new, "menus.cpp: showScore " + label)
+
+    for eng, ox, expect in [("TIME!", 13, 3), ("CLEAR!", 12, 4),
+                            ("GAME OVER", 11, 3)]:
+        replace_exact(menus_cpp,
+                      'aprint("%s", %d, 3);' % (eng, ox),
+                      'bigTitle("%s", 3);' % eng,
+                      "menus.cpp: showScore " + eng,
+                      expect=expect)
+
+    replace_once(main_cpp,
+"    const static int nameHeight = 14;\n",
+"""    const static int nameHeight = 14;
+
+    auto bigCenter = [](const char* str, int y) {
+        int w = (getVariableWidthBig(str) + 7) / 8;
+        aprintBig(str, 15 - w / 2, y, 0);
+    };
+""",
+                 "main.cpp: nameInput 16px 辅助")
+
+    for old, new, label, expect in [
+        ('aprint("New Record", 10, 5);',
+         'bigCenter("New Record", 5);', "New Record", 1),
+        ('aprint("Name: ", 11, nameHeight - 2);',
+         'bigCenter("Name: ", nameHeight - 4);', "Name:", 2),
+        ('aprint("Room pass: ", 11, nameHeight - 2);',
+         'bigCenter("Room pass: ", nameHeight - 4);', "Room pass:", 1),
+        ('aprint("Pick a unique room", 6, 5);',
+         'bigCenter("Pick a unique room", 5);', "Pick a unique room", 1),
+        ('aprint("to join/create", 7, 6);',
+         'bigCenter("to join/create", 7);', "to join/create", 1),
+        ('aprint("DONE", 14, 16);',
+         'bigCenter("DONE", 16);', "DONE", 1),
+        ('aprintClearArea(13, nameHeight, 10, 1);',
+         'aprintClearArea(13, nameHeight, 10, 2);', "姓名区清屏高度", 1),
+        ('aprint(result, 13, nameHeight);',
+         'aprintBig(result, 13, nameHeight, 0);', "姓名输入", 1),
+        ('aprint("_", 13 + cursor, nameHeight);',
+         'aprintBig("_", 13 + cursor * 2, nameHeight, 0);', "输入光标", 3),
+    ]:
+        replace_exact(main_cpp, old, new, "main.cpp: nameInput " + label, expect=expect)
+
+
+def patch_cpu_start_big(src):
+    """电脑对战等玩法选项页「START / 开始」按钮改 16px 并按实际宽度居中，
+    两侧光标随之收拢，避免译成两字中文后偏左且与光标间距过宽。
+    """
+    spo = os.path.join(src, "source", "screenPlayOptions.cpp")
+
+    replace_once(spo,
+"""    startSprite.setText("START");
+""",
+"""    startSprite.setText("START");
+    startSprite.setTall(true);
+""",
+                 "screenPlayOptions.cpp: START 按钮 16px 大字")
+
+    replace_once(spo,
+"""        startSprite.show((240 - 43) / 2, 132, 15);
+""",
+"""        startSprite.show(240 / 2 - startSprite.width / 2, 132, 15);
+""",
+                 "screenPlayOptions.cpp: START 按实际宽度居中")
+
+    replace_once(spo,
+"""                int x =
+                    240 / 2 - ((43 + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 10;
+""",
+"""                int x = 240 / 2 -
+                        (startSprite.width / 2 + 13 + offset) * ((i) ? -1 : 1) - 5;
+""",
+                 "screenPlayOptions.cpp: START 两侧光标收拢")
 
 
 def patch_game_options_order(src):
