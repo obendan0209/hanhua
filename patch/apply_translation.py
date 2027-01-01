@@ -2414,7 +2414,7 @@ def patch_arrow_shadows(src):
     new = """    loadSpriteTiles(1, sprite41tiles_bin, 4, 1);
     for (int i = 0; i < 2; i++) {
         arrowSprites[i] = &obj_buffer[3 + i];
-        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 1 + i * 2, 14, 0);
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 1 + i * 2, 15, 0);
         sprite_hide(arrowSprites[i]);
     }
 """
@@ -2440,7 +2440,7 @@ def patch_arrow_shadows(src):
 """    loadSpriteTiles(910, sprite41tiles_bin, 4, 1);
     for (int i = 0; i < 2; i++) {
         arrowSprites[i] = &obj_buffer[21 + i];
-        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 910 + i * 2, 14, 0);
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 910 + i * 2, 15, 0);
         sprite_hide(arrowSprites[i]);
     }
 """,
