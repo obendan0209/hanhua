@@ -164,6 +164,10 @@ def install_to_src(src):
     patch_end_screen_big(src)
     # 18. 电脑对战「开始」按钮 16px 且水平居中
     patch_cpu_start_big(src)
+    # 19. 设置后「保存 / 不保存」确认页 16px 大字
+    patch_confirm_save_big(src)
+    # 20. 右上角模式/难度（对战、简单等）16px 大字
+    patch_mode_text_big(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -711,10 +715,11 @@ def patch_title_scene_big(src):
                  "    wordSprites[1].setup(1, 67, 280, false);\n"
                  "    wordSprites[2].setup(2, 70, 304, false);\n"
                  "    for (int i = 0; i < 3; i++) wordSprites[i].setTall(true);\n"
+                 "    // 中文「调试版本」保持 16px，英文版本号与作者名沿用原版 8px\n"
                  "    versionText.setup(0, 20, 328, false);\n"
-                 "    versionText.setTall(true);\n"
+                 "    versionText.setTall(false);\n"
                  "    nameText.setup(0, 23, 352, false);\n"
-                 "    nameText.setTall(true);\n"
+                 "    nameText.setTall(false);\n"
                  "\n"
                  "    wordSprites[0].setText(\"Press Any\");\n"
                  "    wordSprites[1].setText(\"Button\");\n"
@@ -741,7 +746,7 @@ def patch_title_scene_big(src):
                  "    versionText.show(0, y, 15);\n"
                  "    nameText.show(240 - nameText.width, y, 15);\n"
                  "\n"
-                 "#ifndef NO_DIAGNOISE\n"
+                 "#ifndef NO_DIAGNOSE\n"
                  "    wordSprites[2].show(0, y - 16, 15);\n"
                  "#endif\n",
                  "TitleScene::draw 底部两行 y")
@@ -782,10 +787,10 @@ def patch_countdown_big(src):
                  "                !interrupted)\n"
                  "                sfx(SFX_GO);\n"
                  "        }\n",
-                 "        // 16px 大字倒计时提示：清提示带（含左侧 Hold 框后残留），按字宽动态居中\n"
+                 "        // 16px 大字倒计时提示：每帧清空计时器行以下的整个文字层，\n"
+                 "        // 彻底消除左侧 Hold 框附近残留的「准备」与重复提示\n"
                  "        // aprintBig 的 palette 与 aprintColor 一致（0=主字体调色板15，1=次要14）\n"
-                 "        aprintClearArea(9, 9, 12, 1);\n"
-                 "        aprintClearArea(0, 10, 21, 3);\n"
+                 "        aprintClearArea(0, 2, 30, 18);\n"
                  "        if (timer < 2 * timerMax / 3) {\n"
                  "            int w = (getVariableWidthBig(\"READY?\") + 7) / 8;\n"
                  "            aprintBig(\"READY?\", 15 - w / 2, 10, 0);\n"
@@ -1082,11 +1087,13 @@ def patch_cpu_start_big(src):
     """
     spo = os.path.join(src, "source", "screenPlayOptions.cpp")
 
+    # WordSprite::setText 才根据 tall 决定用 8px/16px 字库并计算 width，
+    # 所以必须先 setTall(true) 再 setText("START")，否则仍是 8px「开始」且宽度按英文算。
     replace_once(spo,
 """    startSprite.setText("START");
 """,
-"""    startSprite.setText("START");
-    startSprite.setTall(true);
+"""    startSprite.setTall(true);
+    startSprite.setText("START");
 """,
                  "screenPlayOptions.cpp: START 按钮 16px 大字")
 
@@ -1102,9 +1109,123 @@ def patch_cpu_start_big(src):
                     240 / 2 - ((43 + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 10;
 """,
 """                int x = 240 / 2 -
-                        (startSprite.width / 2 + 13 + offset) * ((i) ? -1 : 1) - 5;
+                        (startSprite.width / 2 + 10 + offset) * ((i) ? -1 : 1) -
+                        ((i) ? 8 : 0);
 """,
-                 "screenPlayOptions.cpp: START 两侧光标收拢")
+                 "screenPlayOptions.cpp: START 两侧光标对称收拢")
+
+
+def patch_confirm_save_big(src):
+    """设置后「保存更改？ / 保存 / 不保存」确认页改 16px 大字。
+    两个选项按实际宽度并排居中，光标跟随实际宽度定位。
+    """
+    title_cpp = os.path.join(src, "source", "screenTitle.cpp")
+
+    replace_once(title_cpp,
+"""    clearSpriteTiles(256, 12 * 2, 1);
+    for (int i = 0; i < 2; i++)
+        wordSprites[i].setup(i, 64 + i * 3, 256 + i * 12, false);
+
+    clearTilemap(29);
+    naprint("Save changes?", 64, 56);
+
+    wordSprites[0].setText("SAVE");
+    wordSprites[0].show(48, 104, 14);
+
+    wordSprites[1].setText("DON'T SAVE");
+    wordSprites[1].show(120, 104, 14);
+
+    // backgroundGrid
+    setTiles(26, 0, 32 * 32,
+             tileBuild(35 * (!savefile->settings.lightMode), false, false, 0));
+
+    setTiles(27, 0, 32 * 32, tileBuild(34, false, false, 0));
+
+    lengths[0] = wordSprites[0].width;
+    lengths[1] = wordSprites[1].width;
+
+    pos[0] = 48 + lengths[0] / 2;
+    pos[1] = 120 + lengths[1] / 2;
+""",
+"""    clearSpriteTiles(256, 48, 1);
+    for (int i = 0; i < 2; i++) {
+        wordSprites[i].setup(i, 64 + i * 3, 256 + i * 24, false);
+        wordSprites[i].setTall(true);
+    }
+
+    clearTilemap(29);
+    {
+        int w = (getVariableWidthBig("Save changes?") + 7) / 8;
+        aprintBig("Save changes?", 15 - w / 2, 5, 0);
+    }
+
+    wordSprites[0].setText("SAVE");
+    wordSprites[0].show(70, 104, 14);
+
+    wordSprites[1].setText("DON'T SAVE");
+    wordSprites[1].show(70 + wordSprites[0].width + 16, 104, 14);
+
+    // backgroundGrid
+    setTiles(26, 0, 32 * 32,
+             tileBuild(35 * (!savefile->settings.lightMode), false, false, 0));
+
+    setTiles(27, 0, 32 * 32, tileBuild(34, false, false, 0));
+
+    lengths[0] = wordSprites[0].width;
+    lengths[1] = wordSprites[1].width;
+
+    pos[0] = 70 + lengths[0] / 2;
+    pos[1] = 70 + lengths[0] + 16 + lengths[1] / 2;
+""",
+                 "screenTitle.cpp: 保存更改确认页 16px 大字与光标位置")
+
+    s = open(title_cpp, encoding="utf-8").read()
+    d0 = s.index("void ConfirmSaveScene::draw() {\n")
+    d1 = s.index("void ConfirmSaveScene::update() {", d0)
+    draw_body = s[d0:d1]
+    old_draw = (
+        "    wordSprites[0].show(48, 104, 14 + (cancel == 0));\n"
+        "    wordSprites[1].show(120, 104, 14 + (cancel == 1));\n")
+    new_draw = (
+        "    wordSprites[0].show(70, 104, 14 + (cancel == 0));\n"
+        "    wordSprites[1].show(70 + wordSprites[0].width + 16, 104,\n"
+        "                        14 + (cancel == 1));\n")
+    if draw_body.count(old_draw) != 1:
+        raise RuntimeError("ConfirmSaveScene::draw 选项绘制未唯一命中")
+    replace_once(title_cpp, draw_body,
+                 draw_body.replace(old_draw, new_draw, 1),
+                 "screenTitle.cpp: 保存确认选项绘制")
+
+
+def patch_mode_text_big(src):
+    """右上角模式/难度（对战、简单、BIG、旋转系统等）改 16px 大字，
+    与结算页与左上角提示字号一致，行距同步改为 16px。
+    """
+    import re
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+    s = open(menus_cpp, encoding="utf-8").read()
+    start = s.index("void GameScene::showModeText() {\n")
+    end = s.index("\nReplay* test = nullptr;", start)
+    body = s[start:end]
+
+    helper = (
+        "    const int width = (savefile->settings.aspectRatio == 0) ? 240 : 227;\n"
+        "    auto bigRightMode = [&](const std::string& txt, int row) {\n"
+        "        int w = (getVariableWidthBig(txt) + 7) / 8;\n"
+        "        aprintBig(txt, (width - 4) / 8 - w, row, 1);\n"
+        "    };\n"
+    )
+    assert body.count("    const int width = (savefile->settings.aspectRatio == 0) ? 240 : 227;\n") == 1
+    new_body = body.replace(
+        "    const int width = (savefile->settings.aspectRatio == 0) ? 240 : 227;\n",
+        helper, 1)
+    new_body, n = re.subn(
+        r"naprintColor\(([^,]+), width - 4 - getVariableWidth\(\1\),\s*counter \* 8,\s*14\)",
+        r"bigRightMode(\1, counter * 16)", new_body)
+    if n != 7:
+        raise RuntimeError("showModeText naprintColor 期望 7 处，实际 %d 处" % n)
+
+    replace_once(menus_cpp, body, new_body, "menus.cpp: showModeText 模式/难度 16px 大字")
 
 
 def patch_game_options_order(src):
