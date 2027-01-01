@@ -75,8 +75,8 @@ def replace_once(path, old, new, label):
     return replace_exact(path, old, new, label, expect=1)
 
 
-def replace_in_func(path, func_sig, old, new, label):
-    """只在某个函数体内精确替换一处，避免同名代码出现在其它函数里。"""
+def replace_in_func(path, func_sig, old, new, label, expect=1):
+    """只在某个函数体内精确替换 expect 处，避免同名代码出现在其它函数里。"""
     txt = open(path, encoding="utf-8").read()
     start = txt.find(func_sig)
     if start < 0:
@@ -87,9 +87,9 @@ def replace_in_func(path, func_sig, old, new, label):
         raise SystemExit(f"补丁失败 [{label}]: 找不到函数结束")
     body = txt[start:nl + 2]
     cnt = body.count(old)
-    if cnt != 1:
-        raise SystemExit(f"补丁失败 [{label}]: 函数内期望 1 处匹配，实际 {cnt} 处")
-    txt = txt[:start] + body.replace(old, new, 1) + txt[nl + 2:]
+    if cnt != expect:
+        raise SystemExit(f"补丁失败 [{label}]: 函数内期望 {expect} 处匹配，实际 {cnt} 处")
+    txt = txt[:start] + body.replace(old, new) + txt[nl + 2:]
     open(path, "w", encoding="utf-8").write(txt)
     print("打补丁:", label)
 
@@ -148,8 +148,31 @@ def install_to_src(src):
     patch_cursor_symbols(src)
     # 10. 开始游戏模式列表：把「电脑对战」移到第一项
     patch_game_options_order(src)
+    # 11. Switch 系统显示名与图标：俄罗斯方块：Apotris + 用户上传图标
+    patch_switch_icon_and_title(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
+
+
+def patch_switch_icon_and_title(src):
+    """Switch 系统菜单显示的游戏名与图标：
+      - 显示名改为「俄罗斯方块：Apotris」（只改 NACP title，不动输出文件名与内部 key）
+      - 图标换成用户上传的 icons8-tetris-64.png（256x256 白底 JPEG，2708B，符合 NACP 限制）
+    """
+    mb = os.path.join(src, "meson.build")
+    replace_once(mb,
+                 "icon_file = files('sprites/favicon32.bmp')",
+                 "icon_file = files('dist/Apotris-switch.jpg')",
+                 "meson.build: icon_file 指向用户图标")
+    shutil.copyfile(os.path.join(HERE, "switch_icon.jpg"),
+                    os.path.join(src, "dist", "Apotris-switch.jpg"))
+    print("覆盖: dist/Apotris-switch.jpg (用户图标 256x256 白底 JPEG)")
+
+    tools_dir = os.path.join(src, "tools")
+    os.makedirs(tools_dir, exist_ok=True)
+    shutil.copyfile(os.path.join(HERE, "switchMakeNRO.py"),
+                    os.path.join(tools_dir, "switchMakeNRO.py"))
+    print("覆盖: tools/switchMakeNRO.py (NACP 显示名 = 俄罗斯方块：Apotris)")
 
 
 def patch_game_options_order(src):
