@@ -1109,7 +1109,7 @@ def patch_cpu_start_big(src):
                     240 / 2 - ((43 + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 10;
 """,
 """                int x = 240 / 2 -
-                        (startSprite.width / 2 + 10 + offset) * ((i) ? -1 : 1) -
+                        (startSprite.width / 2 + 12 + offset) * ((i) ? -1 : 1) -
                         ((i) ? 8 : 0);
 """,
                  "screenPlayOptions.cpp: START 两侧光标对称收拢")
@@ -1195,6 +1195,11 @@ def patch_confirm_save_big(src):
     replace_once(title_cpp, draw_body,
                  draw_body.replace(old_draw, new_draw, 1),
                  "screenTitle.cpp: 保存确认选项绘制")
+    # 16px 大字下光标呼吸到最内侧时原 +4 会压到文字末列，外扩为 +8 保证最少 2px 间隙
+    replace_in_func(title_cpp, "void ConfirmSaveScene::draw() {",
+                    "(lengths[cancel] + 8) / 2 + offset + 4",
+                    "(lengths[cancel] + 8) / 2 + offset + 8",
+                    "screenTitle.cpp: 保存确认光标间距")
 
 
 def patch_mode_text_big(src):
@@ -1456,7 +1461,7 @@ def patch_option_list(src):
                     "                sprite_set_pos(cursorSprites[i], x, y - 5);",
                     "                int x = startX - ((8) + offset + 4) - 4;\n"
                     "\n"
-                    "                sprite_set_pos(cursorSprites[i], x, y - 1);",
+                    "                sprite_set_pos(cursorSprites[i], x, y + 4);",
                     "scene.cpp: OptionListScene cursor y")
     replace_in_func(scene_cpp, "void OptionListScene::draw() {",
                     "        clearSpriteTiles(672, 144, 1);",
@@ -1584,7 +1589,7 @@ def patch_graphics_scene(src):
                     "screenGraphics.cpp: GraphicsScene draw width")
     replace_in_func(sg, "void GraphicsScene::draw() {",
                     "                    sprite_set_pos(cursorSprite, x, y - 5);",
-                    "                    sprite_set_pos(cursorSprite, x, y - 1);",
+                    "                    sprite_set_pos(cursorSprite, x, y + 4);",
                     "screenGraphics.cpp: GraphicsScene cursor y")
     replace_in_func(sg, "void GraphicsScene::draw() {",
                     "        clearSpriteTiles(672 + 64, 144, 1);",
@@ -1644,7 +1649,7 @@ def patch_play_options(src):
                     "screenPlayOptions.cpp: 选项列表宽度")
     replace_in_func(spo, "void PlayOptionScene::draw() {",
                     "                    sprite_set_pos(cursorSprites[i], x, y - 5);",
-                    "                    sprite_set_pos(cursorSprites[i], x, y - 1);",
+                    "                    sprite_set_pos(cursorSprites[i], x, y + 4);",
                     "screenPlayOptions.cpp: cursor y")
 
 
