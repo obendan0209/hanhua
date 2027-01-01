@@ -395,6 +395,46 @@ const u16 font3x5[96] = {
 };
 
 const int fontHeight = 8;
+
+// 16px 大字 ASCII：由同源 8px ASCII 的主笔画（ink=4）放大 2 倍到 8x16，
+// 再按 16px 中文完全相同的「右下 1px」投影规则生成 shadow=3。
+// 不能直接放大 8px 字库里已有的投影，否则 <> 四周会出现 2px 粗重阴影，
+// 与中文点阵的右下细投影不统一。
+static void bigAsciiGrid(unsigned int cp, int grid[16][16]) {
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            grid[y][x] = 0;
+
+    const int ch = cp - 32;
+    if (ch <= 0 || ch >= 95) return;
+    TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
+
+    bool core[16][16] = {};
+    for (int py = 0; py < fontHeight; py++) {
+        const int row = src->data[py];
+        if (!row) continue;
+        for (int px = 0; px < 8; px++) {
+            const int color = (row >> (4 * px)) & 0xf;
+            if (color != 4 && color != 2) continue;  // 排除 3=投影
+            for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++)
+                    core[py * 2 + dy][px * 2 + dx] = true;
+        }
+    }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            if (core[y][x]) grid[y][x] = 2;
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) {
+            if (!core[y][x]) continue;
+            if (y + 1 < 16 && !core[y + 1][x] && !grid[y + 1][x])
+                grid[y + 1][x] = 3;
+            if (x + 1 < 16 && !core[y][x + 1] && !grid[y][x + 1])
+                grid[y][x + 1] = 3;
+        }
+    }
+}
+
 // 16px 大字 tilemap 缓存：每个字形占 2x2=4 个连续 tile，key = (codepoint<<4)|palette
 static int allocBigGlyph(unsigned int cp) {
     auto it = aprintBigCache.find(cp);
@@ -424,27 +464,13 @@ static int allocBigGlyph(unsigned int cp) {
             for (int px = 0; px < CN_BIG_FONT_SIZE; px++)
                 put(px, py, cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE));
     } else if (ascii) {
-        const int ch = cp - 32;
-        TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
-        const int start = fontWidths[ch][0];
-        const int end = fontWidths[ch][1];
-        const int span = end - start;
-        // 同源 8px ASCII 的有效笔画列拉伸填满 8x16（1x2 tile），
-        // 纵向 2 倍与 16px 汉字等高；不跨 tile 串位，避免 C1 等大字乱码。
-        for (int py = 0; py < fontHeight; py++) {
-            int row = src->data[py];
-            if (!row) continue;
-            for (int px = 0; px < span; px++) {
-                int color = (row >> (4 * (px + start))) & 0xf;
-                if (!color) continue;
-                const int dx0 = (px * 8) / span;
-                const int dx1 = ((px + 1) * 8) / span;
-                for (int dx = dx0; dx < dx1; dx++) {
-                    put(dx, py * 2, color);
-                    put(dx, py * 2 + 1, color);
-                }
-            }
-        }
+        int grid[16][16];
+        bigAsciiGrid(cp, grid);
+        // 只占 1 列 tile（x=0..7），右下投影最右一列 x=8 自然裁掉，
+        // 保证不跨 tile 串位，C1..C5 与 <> 均清晰且阴影统一。
+        for (int py = 0; py < 16; py++)
+            for (int px = 0; px < 8; px++)
+                put(px, py, grid[py][px]);
     }
     aprintBigCache[cp] = base;
     return base;
@@ -646,22 +672,15 @@ IWRAM_CODE void naprintSpriteOffsetBig(std::string str, int tile, int col) {
             if (!character) {
                 cursor += spaceWidth << 1;
             } else {
-                // ASCII 8x8 字形放大 2 倍到 16x16，与汉字视觉协调
-                TILE* src = (TILE*)&font1tiles_bin[(character - 1) * 32];
-                const int start = fontWidths[character][0];
-                const int end = fontWidths[character][1];
-                for (int py = 0; py < fontHeight; py++) {
-                    const int row = src->data[py];
-                    if (!row) continue;
-                    for (int px = 0; px < end; px++) {
-                        const int color = (row >> (4 * (px + start))) & 0xf;
-                        if (!color) continue;
-                        for (int dy = 0; dy < 2; dy++)
-                            for (int dx = 0; dx < 2; dx++)
-                                setBigSpritePixel(tile, cursor + (px << 1) + dx,
-                                                  (py << 1) + dy, color);
-                    }
-                }
+                // 与 16px 中文同规则：主笔画放大 2 倍 + 右下 1px 投影，
+                // 避免 <> 四周出现 2px 粗阴影
+                int grid[16][16];
+                bigAsciiGrid(u.codepoint, grid);
+                for (int py = 0; py < 16; py++)
+                    for (int px = 0; px < 16; px++)
+                        if (grid[py][px])
+                            setBigSpritePixel(tile, cursor + px, py,
+                                              grid[py][px]);
                 cursor += (fontWidths[character][1] << 1) + fontGap;
             }
         }

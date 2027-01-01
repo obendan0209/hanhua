@@ -184,6 +184,8 @@ def install_to_src(src):
     patch_graphics_arrow(src)
     # 28. 隐藏主菜单「退出游戏」（Switch quit() 会出错）
     patch_hide_main_quit(src)
+    # 29. 皮肤/颜色编辑器帮助与提示文案汉化
+    patch_editors_help(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -1255,21 +1257,33 @@ def patch_mode_text_big(src):
 
 
 def patch_game_options_order(src):
-    """把「CPU Battle」（电脑对战）移到开始游戏模式列表的第一项。
+    """游玩模式列表排序：电脑对战、经典、训练 为前三项，其余模式顺延。
     仅调整 gameOptions 展示顺序，不涉及任何内部 key 匹配（均按字符串值判断）。
     """
     st = os.path.join(src, "source", "screenTitle.cpp")
     replace_once(st,
-                 "const std::list<std::string> gameOptions = {\n"
-                 "    \"Marathon\",     \"Sprint\",  \"Dig\",    \"Ultra\", \"Blitz\", \"Combo\",",
-                 "const std::list<std::string> gameOptions = {\n"
-                 "    \"CPU Battle\",\n"
-                 "    \"Marathon\",     \"Sprint\",  \"Dig\",    \"Ultra\", \"Blitz\", \"Combo\",",
-                 "screenTitle.cpp: gameOptions CPU Battle 置顶")
-    replace_once(st,
-                 "    \"CPU Battle\",   \"Training\"};",
-                 "    \"Training\"};",
-                 "screenTitle.cpp: gameOptions 移除原 CPU Battle 位置")
+"""const std::list<std::string> gameOptions = {
+    "Marathon",     "Sprint",  "Dig",    "Ultra", "Blitz", "Combo",
+    "Survival",     "Classic", "Master", "Death", "Zen",
+#ifndef SWITCH
+    "Multi Battle",
+#endif
+#ifdef GBA
+//"Wireless Pak", "Wired Pak",
+#endif
+    "CPU Battle",   "Training"};""",
+"""const std::list<std::string> gameOptions = {
+    "CPU Battle",   "Classic", "Training",
+    "Marathon",     "Sprint",  "Dig",    "Ultra", "Blitz", "Combo",
+    "Survival",     "Master",  "Death",  "Zen",
+#ifndef SWITCH
+    "Multi Battle",
+#endif
+#ifdef GBA
+//"Wireless Pak", "Wired Pak",
+#endif
+};""",
+                 "screenTitle.cpp: gameOptions 电脑对战/经典/训练置顶")
 
 
 def patch_cursor_symbols(src):
@@ -1886,7 +1900,14 @@ def patch_pause_hints_and_nowplaying(src):
         // 「退出」行 (y=128..144) 与右上角模式文字；先清掉旧的两行区域。
         aprintClearArea(0, 16, 30, 4);
 
-        std::string line = "正在播放：" + trackName;
+        // 曲名首尾的下划线只是文件名分隔/排序残留（如 _detersive_.ogg），
+        // 视觉上像左右空格符，显示时去掉；超过 15 字符的 "..." 是原版截断。
+        std::string tn = trackName;
+        while (!tn.empty() && (tn.front() == '_' || tn.front() == ' '))
+            tn.erase(tn.begin());
+        while (!tn.empty() && (tn.back() == '_' || tn.back() == ' '))
+            tn.pop_back();
+        std::string line = "播放：" + tn;
         // 按 aprintBig 的实际 tile 步进算宽度：中文 2 tiles、ASCII 1 tile
         int tiles = 0;
         for (size_t i = 0; i < line.size();) {
@@ -2143,11 +2164,12 @@ SDL_Joystick* joystick = nullptr;  // 左摇杆 -> 方向键映射
 
     currentKeys = currentlyPressed;
 
-    // 左摇杆映射为方向键：进入方向需超过 21000，退出方向需低于 12000（滞回），
-    // 并持续 120ms 才注入，避免轻碰摇杆就误跳菜单；主轴优先防止斜推双向触发。
+    // 左摇杆映射为方向键：灵敏度介于 fix7(12000 即时) 与 fix8(21000/120ms) 之间。
+    // 进入方向需超过 16500，退出方向需低于 9500（滞回），持续 60ms 才注入；
+    // 保留主轴优先防斜推双向触发，轻碰不误跳、正常推杆不迟钝。
     if (joystick != nullptr) {
-        static const int enterZone = 21000;  // SDL 摇杆范围 -32768..32767
-        static const int exitZone = 12000;
+        static const int enterZone = 16500;  // SDL 摇杆范围 -32768..32767
+        static const int exitZone = 9500;
         static int latchedDir = 0;           // 0=无, 1=上, 2=下, 3=左, 4=右
         static Uint32 dirStartMs = 0;
 
@@ -2184,7 +2206,7 @@ SDL_Joystick* joystick = nullptr;  // 左摇杆 -> 方向键映射
             latchedDir = wantDir;
             dirStartMs = now;
         }
-        if (latchedDir != 0 && (now - dirStartMs) >= 120) {
+        if (latchedDir != 0 && (now - dirStartMs) >= 60) {
             if (latchedDir == 1) currentKeys.insert(KEY_UP);
             else if (latchedDir == 2) currentKeys.insert(KEY_DOWN);
             else if (latchedDir == 3) currentKeys.insert(KEY_LEFT);
@@ -2194,6 +2216,173 @@ SDL_Joystick* joystick = nullptr;  // 左摇杆 -> 方向键映射
 }
 """,
                  "liba_switch.cpp: 左摇杆滞回去抖注入方向键")
+
+
+def patch_editors_help(src):
+    """皮肤/颜色编辑器正文汉化：
+      - 皮肤编辑器「Press - / for help」提示（含竖屏分支）
+      - 皮肤编辑器 helpScreen() 全部按键说明
+      - 颜色编辑器底部 HSV/RGB、重置、退出提示
+    """
+    se = os.path.join(src, "source", "screenSkinEditor.cpp")
+    ce = os.path.join(src, "source", "screenColorEditor.cpp")
+
+    replace_once(se,
+"""    aprints("-Use tools by pressing " + getStringFromKey(m.confirm), startX,
+            (startY + count) * 4, 2);
+    count += 3;
+
+    aprints("-Undo by pressing " + getStringFromKey(m.cancel), startX,
+            (startY + count) * 4, 2);
+    count += 3;
+
+    aprints("-Change tools by holding " + getStringFromKey(m.special2), startX,
+            (startY + count) * 4, 2);
+    aprints(" and pressing Up/Down", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-Change colors by holding " + getStringFromKey(m.special2), startX,
+            (startY + count) * 4, 2);
+    aprints(" and pressing Left/Right", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-Cycle palettes by holding " + getStringFromKey(m.special1),
+            startX, (startY + count) * 4, 2);
+    aprints(" and pressing Up/Down", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-Edit preview/hold by holding " + getStringFromKey(m.special1),
+            startX, (startY + count) * 4, 2);
+    aprints(" and pressing Left/Right", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-Clear the canvas by", startX, (startY + count) * 4, 2);
+    aprints(" holding " + getStringFromKey(m.special1) + " and " +
+                getStringFromKey(m.special2),
+            startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-Exit by pressing " + getStringFromKey(m.pause), startX,
+            (startY + count) * 4, 2);
+    count += 3;
+""",
+"""    aprints("-按 " + getStringFromKey(m.confirm) + " 使用工具", startX,
+            (startY + count) * 4, 2);
+    count += 3;
+
+    aprints("-按 " + getStringFromKey(m.cancel) + " 撤销", startX,
+            (startY + count) * 4, 2);
+    count += 3;
+
+    aprints("-按住 " + getStringFromKey(m.special2), startX,
+            (startY + count) * 4, 2);
+    aprints(" 并按上/下切换工具", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-按住 " + getStringFromKey(m.special2), startX,
+            (startY + count) * 4, 2);
+    aprints(" 并按左/右切换颜色", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-按住 " + getStringFromKey(m.special1), startX,
+            (startY + count) * 4, 2);
+    aprints(" 并按上/下切换调色板", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-按住 " + getStringFromKey(m.special1), startX,
+            (startY + count) * 4, 2);
+    aprints(" 并按左/右编辑预览/暂存", startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-清空画布：", startX, (startY + count) * 4, 2);
+    aprints(" 按住 " + getStringFromKey(m.special1) + " 和 " +
+                getStringFromKey(m.special2),
+            startX, (startY + count + 2) * 4, 2);
+    count += 5;
+
+    aprints("-按 " + getStringFromKey(m.pause) + " 退出", startX,
+            (startY + count) * 4, 2);
+    count += 3;
+""",
+                 "screenSkinEditor.cpp: helpScreen 帮助内容汉化")
+
+    replace_once(se,
+"""void showHelpText() {
+    if (savefile->settings.aspectRatio == 0) {
+        aprints("Press " +
+                    getStringFromKey(savefile->settings.menuKeys.special3),
+                2, 64, 2);
+        aprints("for help", 2, 72, 2);
+
+    } else if (savefile->settings.aspectRatio == 1) {
+        aprints("Press", 15, 48, 2);
+        aprints(getStringFromKey(savefile->settings.menuKeys.special3), 15, 56,
+                2);
+        aprints("for", 15, 64, 2);
+        aprints("help", 15, 72, 2);
+    }
+}""",
+"""void showHelpText() {
+    if (savefile->settings.aspectRatio == 0) {
+        aprints("按 " +
+                    getStringFromKey(savefile->settings.menuKeys.special3),
+                2, 64, 2);
+        aprints("查看帮助", 2, 72, 2);
+
+    } else if (savefile->settings.aspectRatio == 1) {
+        aprints("按", 15, 48, 2);
+        aprints(getStringFromKey(savefile->settings.menuKeys.special3), 15, 56,
+                2);
+        aprints("查看", 15, 64, 2);
+        aprints("帮助", 15, 72, 2);
+    }
+}""",
+                 "screenSkinEditor.cpp: 帮助提示汉化")
+
+    replace_in_func(ce, "void ColorEditorScene::drawText() {",
+"""    std::string colorMode =
+        "Press " + colorModeString + " for " + ((!hsvMode) ? "HSV" : "RGB");
+    aprints(colorMode, offset, 0, 2);
+
+    std::string resetHint =
+        "Hold " + getStringFromKey(savefile->settings.menuKeys.special2) +
+        " to reset";
+
+    aprints(resetHint, offset, 8, 2);
+
+    std::string keyString = getStringFromKey(savefile->settings.menuKeys.pause);
+
+    std::transform(keyString.begin(), keyString.end(), keyString.begin(),
+                   ::toupper);
+
+    std::string s = "Press " + keyString + " to Exit";
+    aprints(s, 30 * 8 - 4 * s.size() - offset, 10, 2);
+""",
+"""    std::string colorMode =
+        "按 " + colorModeString + " 切换 " + ((!hsvMode) ? "HSV" : "RGB");
+    aprints(colorMode, offset, 0, 2);
+
+    std::string resetHint =
+        "按住 " + getStringFromKey(savefile->settings.menuKeys.special2) +
+        " 重置";
+
+    aprints(resetHint, offset, 8, 2);
+
+    std::string keyString = getStringFromKey(savefile->settings.menuKeys.pause);
+
+    std::transform(keyString.begin(), keyString.end(), keyString.begin(),
+                   ::toupper);
+
+    std::string s = "按 " + keyString + " 退出";
+    int sw = 0;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        sw += (c >= 0x80) ? 8 : 4;
+        i += (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+    }
+    aprints(s, 30 * 8 - 4 - sw - offset, 10, 2);
+""",
+                 "screenColorEditor.cpp: 底部提示汉化")
 
 
 def main():

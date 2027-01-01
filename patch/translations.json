@@ -9,8 +9,8 @@
     "Settings": "设置",
     "Stats": "统计",
     "Links": "链接",
-    "Skin Editor": "皮肤编辑器",
-    "Color Editor": "颜色编辑器",
+    "Skin Editor": "皮肤编辑",
+    "Color Editor": "颜色编辑",
     "Credits": "制作人员",
     "Achievements": "成就",
     "Quit": "退出",
@@ -177,7 +177,7 @@
     "Hide Options: ": "隐藏选项：",
     "Press Any": "请按",
     "Button": "任意键",
-    "DEBUG BUILD": "调试版本"
+    "DEBUG BUILD": "Tang修改"
   },
   "stats": {
     "Lines Sent": "发送行数",

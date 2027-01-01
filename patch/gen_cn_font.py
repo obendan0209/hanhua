@@ -46,6 +46,14 @@ def collect_chars(trans_path):
             for ch in s:
                 if ("\u4e00" <= ch <= "\u9fff") or ch in "，。、；：！？（）《》“”‘’…—·":
                     chars.add(ch)
+    # 补丁脚本与渲染内核里也有硬编码中文（编辑器帮助、提示等），
+    # 一并收集，避免新增文案缺字显示成空白。
+    for fn in ["apply_translation.py", "text_cn.cpp"]:
+        p = os.path.join(HERE, fn)
+        if os.path.exists(p):
+            for ch in open(p, encoding="utf-8").read():
+                if ("\u4e00" <= ch <= "\u9fff") or ch in "，。、；：！？（）《》“”‘’…—·":
+                    chars.add(ch)
     return sorted(chars)
 
 
