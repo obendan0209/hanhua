@@ -25,6 +25,7 @@
 #include "platform.hpp"
 #include <posprintf.h>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "font1tiles_bin.h"
@@ -35,6 +36,11 @@
 
 static int allocatedTiles = 0;
 const int allocateStart = 124;
+
+// aprintColor 每帧都会被 showScore()/HUD 等循环调用，不能像 naprintColor 那样
+// 每次为汉字分配新 tile（否则 allocatedTiles 无限增长、越界覆盖 VRAM 导致崩溃与残影）。
+// 按 codepoint 缓存已分配的静态汉字 tile，clearText() 时一并清空。
+static std::unordered_map<unsigned int, int> aprintCjkCache;
 
 // 中文点阵为 4bpp，与主调色板 fontPalettes[lightMode][1] 一致：
 //   0=透明, 2=#f8f8f8白(主笔画), 3=#505050深灰, 4=#c8d8e0浅灰(抗锯齿边缘)。
@@ -218,8 +224,16 @@ void aprintColor(std::string str, int x, int y, int palette) {
     for (int i = 0; i < (int)str.length();) {
         Utf8Char u = decodeUtf8(str, i);
         if (isCjk(u.codepoint)) {
-            // 中文：8x8 占 1 个 tile，与 ASCII 同宽同高
-            int base = allocCjkTiles(u.codepoint, 15 - palette);
+            // 中文：8x8 占 1 个 tile，与 ASCII 同宽同高。
+            // 按 codepoint 缓存 tile，避免每帧重复分配导致 VRAM 泄漏。
+            int base = -1;
+            auto it = aprintCjkCache.find(u.codepoint);
+            if (it != aprintCjkCache.end()) {
+                base = it->second;
+            } else {
+                base = allocCjkTiles(u.codepoint, 15 - palette);
+                aprintCjkCache[u.codepoint] = base;
+            }
             if (base >= 0) {
                 const int pal = 15 - palette;
                 setTile(29, x + cursor, y, tileBuild(base, false, false, pal));
@@ -238,6 +252,7 @@ void clearText() {
     clearTilemap(29);
     clearTiles(2, allocateStart, allocatedTiles);
     allocatedTiles = 0;
+    aprintCjkCache.clear();
 
     if (textArea == nullptr)
         return;
