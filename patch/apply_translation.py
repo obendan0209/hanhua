@@ -152,6 +152,14 @@ def install_to_src(src):
     patch_switch_icon_and_title(src)
     # 12. 游戏内 HUD：仅中文标签 16px，数字/英文保持 8px 同源字库
     patch_game_hud_big_labels(src)
+    # 13. 根治暂停/结算界面撕裂重复（HUD/菜单双布局 + 行距适配 16px）
+    patch_fix_scene_word_sprites(src)
+    # 14. 初始界面（标题画面）16px 大字
+    patch_title_scene_big(src)
+    # 15. 游戏开始倒计时提示 16px 大字 + 清屏消除重复/位移
+    patch_countdown_big(src)
+    # 16. 左上角统计/曲目按键提示与右下角「正在播放：曲目」16px 大字
+    patch_game_hints_big(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -402,6 +410,596 @@ def patch_game_hud_big_labels(src):
         replace_in_func(game_cpp, "void GameScene::showText() {", old, new, label)
 
 
+def patch_fix_scene_word_sprites(src):
+    """根治暂停/结算界面撕裂重复：
+
+    GameScene 的 wordSprites[0..11] 被三处复用：
+      - HUD：中文标签 16px(24 tiles)、数值 8px(12 tiles) -> 交替 24/12 布局
+      - 暂停菜单：全中文 16px -> 每项都需 24 tiles
+      - 结算选项：全中文 16px -> 每项都需 24 tiles
+    交替布局里奇数槽位仅 12 tiles，暂停/结算的全中文菜单项挤进去就互相覆盖，
+    造成撕裂与重复。因此在 menu.h 注入双布局切换函数：进入暂停/结算时切到
+    均匀 24 tiles 布局，退出暂停时恢复 HUD 布局，并清空 text 强制重绘。
+    同时重排暂停菜单与结算选项的行距，适配 16px 大字。
+    """
+    menu_h = os.path.join(src, "include", "menu.h")
+    game_cpp = os.path.join(src, "source", "game.cpp")
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+
+    # 1. menu.h 末尾注入布局切换辅助函数
+    helper = (
+        "\n// GameScene 的 wordSprites 双布局：HUD 交替 24/12，暂停/结算均匀 24。\n"
+        "// 切换时清空 text 强制下次 setText 重绘到新 startTiles。\n"
+        "inline void setupGameSceneWordSprites(WordSprite* ws, bool menuLayout) {\n"
+        "    static const int hudTiles[12] = {\n"
+        "        672, 696, 708, 732, 744, 768, 780, 804, 816, 840, 852, 876};\n"
+        "    if (menuLayout) {\n"
+        "        // 0..6 均匀 24 tiles: 648..815，避开 640..647 与 831+ 特效区\n"
+        "        for (int i = 0; i < 7; i++) {\n"
+        "            ws[i].setup(i, 40 + i * 3, 648 + i * 24, false);\n"
+        "            ws[i].setAutoTallCjk(false);\n"
+        "            ws[i].setTall(true);\n"
+        "            ws[i].text = \"\";\n"
+        "        }\n"
+        "        // 7..11 供多人结算 ready/scoreboard，12 tiles 均匀避开背景块\n"
+        "        for (int i = 7; i < MAX_WORD_SPRITES; i++) {\n"
+        "            ws[i].setup(i, 40 + i * 3, 816 + (i - 7) * 12, false);\n"
+        "            ws[i].setAutoTallCjk(false);\n"
+        "            ws[i].setTall(false);\n"
+        "            ws[i].text = \"\";\n"
+        "        }\n"
+        "    } else {\n"
+        "        for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
+        "            ws[i].setup(i, 40 + i * 3, hudTiles[i], false);\n"
+        "            ws[i].setAutoTallCjk(i < 8);\n"
+        "            ws[i].setTall(false);\n"
+        "            ws[i].text = \"\";\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    txt = open(menu_h, encoding="utf-8").read()
+    assert "setupGameSceneWordSprites" not in txt
+    open(menu_h, "w", encoding="utf-8").write(txt + helper)
+    print("打补丁: menu.h: setupGameSceneWordSprites 双布局")
+
+    # 2. game.cpp GameScene::init：改用辅助函数设 HUD 布局
+    replace_once(game_cpp,
+                 "    // HUD 中文标签 16px（24 tiles），数字 8px（12 tiles）；\n"
+                 "    // 交替布局 672..887，避开 640..647 与 912..980 背景阴影块\n"
+                 "    static const int hudTiles[MAX_WORD_SPRITES] = {\n"
+                 "        672, 696, 708, 732, 744, 768, 780, 804, 816, 840, 852, 876};\n"
+                 "    for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
+                 "        wordSprites[i].setup(i, 40 + i * 3, hudTiles[i], false);\n"
+                 "        if (i < 8) wordSprites[i].setAutoTallCjk(true);\n"
+                 "    }\n",
+                 "    setupGameSceneWordSprites(wordSprites, false);\n",
+                 "game.cpp: GameScene::init HUD 布局")
+
+    # 3. menus.cpp pauseMenu 入口切到菜单布局
+    replace_once(menus_cpp,
+                 "    clearText();\n"
+                 "    setSmallTextArea(220, 1 + (savefile->settings.aspectRatio != 0), 1, 12, 20);\n"
+                 "\n"
+                 "    for (auto& wordSprite : wordSprites)\n"
+                 "        wordSprite.hide();\n",
+                 "    clearText();\n"
+                 "    setSmallTextArea(220, 1 + (savefile->settings.aspectRatio != 0), 1, 12, 20);\n"
+                 "\n"
+                 "    setupGameSceneWordSprites(wordSprites, true);\n"
+                 "    for (auto& wordSprite : wordSprites)\n"
+                 "        wordSprite.hide();\n",
+                 "menus.cpp: pauseMenu 切菜单布局")
+
+    # 4. menus.cpp pauseMenu 退出恢复 HUD 布局（2 处 paused=false; break;）
+    replace_exact(menus_cpp,
+                  "                if (n == 0) {\n"
+                  "                    sfx(SFX_MENUCONFIRM);\n"
+                  "                    clearText();\n"
+                  "                    paused = false;\n"
+                  "                    break;\n"
+                  "                }",
+                  "                if (n == 0) {\n"
+                  "                    sfx(SFX_MENUCONFIRM);\n"
+                  "                    clearText();\n"
+                  "                    setupGameSceneWordSprites(wordSprites, false);\n"
+                  "                    updateText();\n"
+                  "                    paused = false;\n"
+                  "                    break;\n"
+                  "                }",
+                  "menus.cpp: pauseMenu 确认继续恢复 HUD", expect=1)
+    replace_exact(menus_cpp,
+                  "        if (key_hit(k.pause) && confirmHoldAction < 0) {\n"
+                  "            sfx(SFX_MENUCONFIRM);\n"
+                  "            clearText();\n"
+                  "            // updateText();\n"
+                  "            paused = false;\n"
+                  "            break;\n"
+                  "        }",
+                  "        if (key_hit(k.pause) && confirmHoldAction < 0) {\n"
+                  "            sfx(SFX_MENUCONFIRM);\n"
+                  "            clearText();\n"
+                  "            setupGameSceneWordSprites(wordSprites, false);\n"
+                  "            updateText();\n"
+                  "            paused = false;\n"
+                  "            break;\n"
+                  "        }",
+                  "menus.cpp: pauseMenu 按暂停恢复 HUD", expect=1)
+
+    # 5. menus.cpp pauseMenu 选项行距 16px -> 20px（16px 字 + 4px 间隙）
+    replace_once(menus_cpp,
+                 "            wordSprites[1 + optionsCounter].show(\n"
+                 "                15 * 8 - wordSprites[1 + optionsCounter].width / 2,\n"
+                 "                (optionsHeight + optionsCounter * 2) * 8,\n"
+                 "                15 - !(selection == optionsCounter));",
+                 "            wordSprites[1 + optionsCounter].show(\n"
+                 "                15 * 8 - wordSprites[1 + optionsCounter].width / 2,\n"
+                 "                optionsHeight * 8 + optionsCounter * 20,\n"
+                 "                15 - !(selection == optionsCounter));",
+                 "menus.cpp: 暂停选项行距 20px")
+    replace_once(menus_cpp,
+                 "            sprite_set_pos(cursorSprites[i], x,\n"
+                 "                           ((optionsHeight + selection * 2) * 8) - 5);",
+                 "            sprite_set_pos(cursorSprites[i], x,\n"
+                 "                           optionsHeight * 8 + selection * 20 - 5);",
+                 "menus.cpp: 暂停光标行距 20px")
+
+    # 6. menus.cpp endScreenSetup 入口切到菜单布局
+    replace_once(menus_cpp,
+                 "    for (auto& wordSprite : wordSprites)\n"
+                 "        wordSprite.hide();\n"
+                 "\n"
+                 "    if (!ended)\n"
+                 "        endAnimation();\n",
+                 "    setupGameSceneWordSprites(wordSprites, true);\n"
+                 "    for (auto& wordSprite : wordSprites)\n"
+                 "        wordSprite.hide();\n"
+                 "\n"
+                 "    if (!ended)\n"
+                 "        endAnimation();\n",
+                 "menus.cpp: endScreenSetup 切菜单布局")
+
+    # 7. 结算选项改为每项单行 16px 大字（原每组两词上下 8px 行距会重叠）
+    replace_once(menus_cpp,
+                 "    const int optionOffset = finalMatch ? 3 : 0;\n"
+                 "    wordSprites[1].setText(finalMatch ? \"View\" : \"Play\");\n"
+                 "    wordSprites[1].show(12 * 8, (optionsHeight + optionOffset + counter) * 8,\n"
+                 "                        14);\n"
+                 "    wordSprites[2].setText(finalMatch ? \"Results\" : \"Again\");\n"
+                 "    wordSprites[2].show(14 * 8,\n"
+                 "                        (optionsHeight + optionOffset + counter + 1) * 8, 14);\n"
+                 "#ifndef MULTIBOOT\n"
+                 "    if (!finalMatch)\n"
+                 "        counter += 3;\n"
+                 "#endif\n"
+                 "\n"
+                 "    if (!multiplayer) {\n"
+                 "        wordSprites[3].setText(\"Change\");\n"
+                 "        wordSprites[3].show(12 * 8, (optionsHeight + counter) * 8, 14);\n"
+                 "        wordSprites[4].setText(\"Options\");\n"
+                 "        wordSprites[4].show(14 * 8, (optionsHeight + counter + 1) * 8, 14);\n"
+                 "\n"
+                 "        counter += 3;\n"
+                 "    } else {\n"
+                 "        showReadyPlayers();\n"
+                 "        showScoreboard();\n"
+                 "    }\n"
+                 "#ifndef MULTIBOOT\n"
+                 "    if (!finalMatch) {\n"
+                 "        wordSprites[5].setText(\"Main\");\n"
+                 "        wordSprites[5].show(12 * 8, (optionsHeight + counter) * 8, 14);\n"
+                 "        wordSprites[6].setText(\"Menu\");\n"
+                 "        wordSprites[6].show(14 * 8, (optionsHeight + counter + 1) * 8, 14);\n"
+                 "    }\n"
+                 "#endif\n",
+                 "    const int optionOffset = finalMatch ? 3 : 0;\n"
+                 "    auto showEndOption = [&](int idx, const char* text, int row) {\n"
+                 "        wordSprites[idx].setText(text);\n"
+                 "        wordSprites[idx].show(\n"
+                 "            120 - wordSprites[idx].width / 2,\n"
+                 "            optionsHeight * 8 + optionOffset + row * 24, 14);\n"
+                 "    };\n"
+                 "    showEndOption(1, finalMatch ? \"View Results\" : \"Play Again\", 0);\n"
+                 "#ifndef MULTIBOOT\n"
+                 "    if (!finalMatch)\n"
+                 "        counter += 1;\n"
+                 "#endif\n"
+                 "\n"
+                 "    if (!multiplayer) {\n"
+                 "        showEndOption(2, \"Change Options\", counter);\n"
+                 "        counter += 1;\n"
+                 "    } else {\n"
+                 "        showReadyPlayers();\n"
+                 "        showScoreboard();\n"
+                 "    }\n"
+                 "#ifndef MULTIBOOT\n"
+                 "    if (!finalMatch) {\n"
+                 "        showEndOption(3, \"Main Menu\", counter);\n"
+                 "    }\n"
+                 "#endif\n",
+                 "menus.cpp: showEndScreenOptions 单行大字")
+
+    # 8. control() 里结算选项绘制同步改为单行大字
+    replace_once(menus_cpp,
+                 "        int counter = 0;\n"
+                 "\n"
+                 "        wordSprites[1].show(12 * 8,\n"
+                 "                            (optionsHeight + optionOffset + counter) * 8,\n"
+                 "                            14 + (selection == 0));\n"
+                 "        wordSprites[2].show(14 * 8,\n"
+                 "                            (optionsHeight + optionOffset + counter + 1) * 8,\n"
+                 "                            14 + (selection == 0));\n"
+                 "        counter += 3;\n"
+                 "\n"
+                 "        if (!multiplayer) {\n"
+                 "            wordSprites[3].show(12 * 8, (optionsHeight + counter) * 8,\n"
+                 "                                14 + (selection == 1));\n"
+                 "            wordSprites[4].show(14 * 8, (optionsHeight + counter + 1) * 8,\n"
+                 "                                14 + (selection == 1));\n"
+                 "            counter += 3;\n"
+                 "        }\n"
+                 "\n"
+                 "        if (!finalMatch) {\n"
+                 "            wordSprites[5].show(12 * 8, (optionsHeight + counter) * 8,\n"
+                 "                                14 + (selection == 1 + !multiplayer));\n"
+                 "            wordSprites[6].show(14 * 8, (optionsHeight + counter + 1) * 8,\n"
+                 "                                14 + (selection == 1 + !multiplayer));\n"
+                 "        }\n",
+                 "        int counter = 0;\n"
+                 "        auto showEndOptLine = [&](int idx, int row, int sel) {\n"
+                 "            wordSprites[idx].show(\n"
+                 "                120 - wordSprites[idx].width / 2,\n"
+                 "                optionsHeight * 8 + optionOffset + row * 24,\n"
+                 "                14 + (selection == sel));\n"
+                 "        };\n"
+                 "        showEndOptLine(1, 0, 0);\n"
+                 "        if (!finalMatch)\n"
+                 "            counter += 1;\n"
+                 "\n"
+                 "        if (!multiplayer) {\n"
+                 "            showEndOptLine(2, counter, 1);\n"
+                 "            counter += 1;\n"
+                 "        }\n"
+                 "\n"
+                 "        if (!finalMatch) {\n"
+                 "            showEndOptLine(3, counter, 1 + !multiplayer);\n"
+                 "        }\n",
+                 "menus.cpp: control 结算选项单行大字")
+
+    # 9. control() 结算光标 y 对齐到 24px 行距
+    replace_once(menus_cpp,
+                 "        sprite_set_pos(cursorSprite, x,\n"
+                 "                       ((optionsHeight + optionOffset + selection * 3) * 8) -\n"
+                 "                           5);",
+                 "        sprite_set_pos(cursorSprite, x,\n"
+                 "                       optionsHeight * 8 + optionOffset + selection * 24 - 5);",
+                 "menus.cpp: 结算光标 24px 行距")
+
+
+def patch_title_scene_big(src):
+    """初始界面（TitleScene）字体改 16px：
+    wordSprites[0..2]（请按/任意键/调试版本）、versionText（v4.2.0）、
+    nameText（akouzoukos）全部切到 16px 大字，重排 tile 区间 256..375
+    与底部两行 y 坐标，避免 16px 字超出屏幕底。
+    """
+    title_cpp = os.path.join(src, "source", "screenTitle.cpp")
+
+    replace_once(title_cpp,
+                 "    clearSpriteTiles(256, 12 * MAX_WORD_SPRITES, 1);\n"
+                 "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
+                 "        wordSprites[i].setup(i, 64 + i * 3, 256 + i * 12, false);\n"
+                 "\n"
+                 "    wordSprites[0].setText(\"Press Any\");\n"
+                 "    wordSprites[1].setText(\"Button\");\n"
+                 "\n"
+                 "    versionText.setText(\"v\" APOTRIS_VERSION);\n"
+                 "\n"
+                 "#ifndef NO_DIAGNOSE\n"
+                 "    wordSprites[2].setText(\"DEBUG BUILD\");\n"
+                 "#endif\n"
+                 "\n"
+                 "    nameText.setText(\"akouzoukos\");\n",
+                 "    clearSpriteTiles(256, 256, 1);\n"
+                 "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
+                 "        wordSprites[i].setup(i, 64 + i * 3, 256 + i * 12, false);\n"
+                 "    // 初始界面 16px 大字：0..2 均匀 24 tiles，低位给 version/name\n"
+                 "    wordSprites[0].setup(0, 64, 256, false);\n"
+                 "    wordSprites[1].setup(1, 67, 280, false);\n"
+                 "    wordSprites[2].setup(2, 70, 304, false);\n"
+                 "    for (int i = 0; i < 3; i++) wordSprites[i].setTall(true);\n"
+                 "    versionText.setup(0, 20, 328, false);\n"
+                 "    versionText.setTall(true);\n"
+                 "    nameText.setup(0, 23, 352, false);\n"
+                 "    nameText.setTall(true);\n"
+                 "\n"
+                 "    wordSprites[0].setText(\"Press Any\");\n"
+                 "    wordSprites[1].setText(\"Button\");\n"
+                 "\n"
+                 "    versionText.setText(\"v\" APOTRIS_VERSION);\n"
+                 "\n"
+                 "#ifndef NO_DIAGNOSE\n"
+                 "    wordSprites[2].setText(\"DEBUG BUILD\");\n"
+                 "#endif\n"
+                 "\n"
+                 "    nameText.setText(\"akouzoukos\");\n",
+                 "TitleScene::init 16px 大字")
+
+    replace_once(title_cpp,
+                 "    const int y = 160 - (1) * 8;\n"
+                 "    versionText.show(0, y, 15);\n"
+                 "    nameText.show(240 - nameText.width, y, 15);\n"
+                 "\n"
+                 "#ifndef NO_DIAGNOSE\n"
+                 "    wordSprites[2].show(0, y - 8, 15);\n"
+                 "#endif\n",
+                 "    // 16px 大字：底部两行各占 16px，避免越出 160 高屏幕\n"
+                 "    const int y = 160 - 16;\n"
+                 "    versionText.show(0, y, 15);\n"
+                 "    nameText.show(240 - nameText.width, y, 15);\n"
+                 "\n"
+                 "#ifndef NO_DIAGNOISE\n"
+                 "    wordSprites[2].show(0, y - 16, 15);\n"
+                 "#endif\n",
+                 "TitleScene::draw 底部两行 y")
+
+    replace_once(title_cpp,
+                 "        wordSprites[0].show((240 - w) / 2, 14 * 8, 15);\n"
+                 "        wordSprites[1].show((240 - w) / 2 + wordSprites[0].width + 6, 14 * 8,\n"
+                 "                            15);\n",
+                 "        wordSprites[0].show((240 - w) / 2, 12 * 8, 15);\n"
+                 "        wordSprites[1].show((240 - w) / 2 + wordSprites[0].width + 6, 12 * 8,\n"
+                 "                            15);\n",
+                 "TitleScene::draw Press Any y")
+
+
+def patch_countdown_big(src):
+    """游戏开始倒计时提示改 16px 大字并消除重复/位移：
+    原版 aprint("READY?")/aprint("  GO  ") 走 8px tilemap，且带前导空格导致
+    中文"开始"位移、与旧提示叠加产生残影。改为每帧先清提示区，再用带缓存的
+    aprintBig 画 16px 居中大字。
+    """
+    game_cpp = os.path.join(src, "source", "game.cpp")
+    replace_once(game_cpp,
+                 "        if (timer < timerMax / 3) {\n"
+                 "            aprint(\"READY?\", pos.x / 8 + 2, pos.y / 8 + 10);\n"
+                 "            if (timer == 1 && savefile->settings.announcer) {\n"
+                 "                sfx(SFX_READY);\n"
+                 "            }\n"
+                 "        } else if (timer < 2 * timerMax / 3) {\n"
+                 "            aprint(\"READY?\", pos.x / 8 + 2, pos.y / 8 + 10);\n"
+                 "            if ((key_is_down(KEY_L) && key_is_down(KEY_R)) ||\n"
+                 "                key_is_down(savefile->settings.menuKeys.reset)) {\n"
+                 "                playAgain = true;\n"
+                 "                break;\n"
+                 "            }\n"
+                 "        } else {\n"
+                 "            aprint(\"  GO  \", pos.x / 8 + 2, pos.y / 8 + 10);\n"
+                 "            if (timer == 2 * timerMax / 3 && savefile->settings.announcer &&\n"
+                 "                !interrupted)\n"
+                 "                sfx(SFX_GO);\n"
+                 "        }\n",
+                 "        // 16px 大字倒计时提示：每帧清提示区避免残影/重复\n"
+                 "        // aprintBig 的 palette 与 aprintColor 一致（0=主字体调色板15，1=次要14）\n"
+                 "        aprintClearArea(9, 9, 12, 4);\n"
+                 "        if (timer < 2 * timerMax / 3) {\n"
+                 "            aprintBig(\"READY?\", 12, 10, 0);\n"
+                 "            if (timer == 1 && savefile->settings.announcer) {\n"
+                 "                sfx(SFX_READY);\n"
+                 "            }\n"
+                 "            if (timer >= timerMax / 3 &&\n"
+                 "                ((key_is_down(KEY_L) && key_is_down(KEY_R)) ||\n"
+                 "                 key_is_down(savefile->settings.menuKeys.reset))) {\n"
+                 "                playAgain = true;\n"
+                 "                break;\n"
+                 "            }\n"
+                 "        } else {\n"
+                 "            aprintBig(\"GO\", 13, 10, 0);\n"
+                 "            if (timer == 2 * timerMax / 3 && savefile->settings.announcer &&\n"
+                 "                !interrupted)\n"
+                 "                sfx(SFX_GO);\n"
+                 "        }\n",
+                 "game.cpp: countdown 16px 大字提示")
+
+
+def patch_game_hints_big(src):
+    """左上角统计/曲目按键提示 + 右下角「正在播放：曲目」改 16px 原生点阵大字。
+
+    原版 showStats(!moreStats) 用 aprints() 在 smallTextArea 里画 3x5 小字 +
+    8px 汉字（"Press L / 查看统计"、"Press - / 跳过曲目"），与 16px 主菜单和
+    16px 中文 HUD 标签明显不协调。改为使用带缓存的 aprintBig() 画 16px 大字。
+
+    布局（tilemap 29，每字 2x2 tiles）：
+      - 左上角 x=0..9, row=2..9（像素 y=16..80），避开计时器 row=1 与 Hold 框 row>=10
+        row 2..3: 按 L      row 4..5: 查看统计
+        row 6..7: 按 -      row 8..9: 跳过曲目 / 观看回放
+      - 右下角 x=14..29, row=16..19（像素 y=128..160）
+        row 16..17: 正在播放：   row 18..19: 曲目名
+    调色板：aprintBig 的 palette 与 aprintColor 一致（0=主字体15，1=次要14）。
+    """
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+
+    # 1. showStats(!moreStats)：3x5 小字 + 8px 汉字 -> 16px 大字
+    replace_once(menus_cpp,
+"""    if (!moreStats) {
+        aprints("Press " +
+                    getStringFromKey(savefile->settings.menuKeys.special1),
+                0, 0, 2);
+        aprints("for Stats", 0, 7, 2);
+
+        if (end && !(multiplayer || game->gameMode == BATTLE)) {
+            if (game->replayElligible) {
+                aprints("Press " + getStringFromKey(
+                                       savefile->settings.menuKeys.special2),
+                        0, 21, 2);
+                aprints("for Replay", 0, 28, 2);
+            } else {
+                aprints("Replay", 0, 21, 1);
+                aprints("not available", 0, 28, 1);
+            }
+        } else if (game->gameMode != TRAINING) {
+            std::string keyString =
+                getStringFromKey(savefile->settings.menuKeys.special3);
+
+            std::transform(keyString.begin(), keyString.end(),
+                           keyString.begin(), ::toupper);
+
+            aprints("Press " + keyString, 0, 21, 2);
+            aprints("to Skip Track", 0, 28, 2);
+        }
+
+        if (!end && savefile->settings.journey) {
+            aprints("Hold " +
+                        getStringFromKey(savefile->settings.menuKeys.special1),
+                    0, 42, 2);
+            aprints("to save graphics", 0, 49, 2);
+
+            aprints("Hold " +
+                        getStringFromKey(savefile->settings.menuKeys.special2),
+                    0, 61, 2);
+            aprints("to reset graphics", 0, 70, 2);
+        }
+
+        return;
+    }
+""",
+"""    if (!moreStats) {
+        // 16px 大字提示：tilemap 29 左上区域 (x=0..9, row=2..9)，
+        // 避开计时器 (row=1) 与 Hold 框 (row>=10)；每 2 行一条 16px 提示
+        aprintClearArea(0, 2, 10, 8);
+        aprintBig("Press " +
+                      getStringFromKey(savefile->settings.menuKeys.special1),
+                  0, 2, 0);
+        aprintBig("for Stats", 0, 4, 0);
+
+        if (end && !(multiplayer || game->gameMode == BATTLE)) {
+            if (game->replayElligible) {
+                aprintBig("Press " + getStringFromKey(
+                                         savefile->settings.menuKeys.special2),
+                          0, 6, 0);
+                aprintBig("for Replay", 0, 8, 0);
+            } else {
+                aprintBig("Replay", 0, 6, 1);
+                aprintBig("not available", 0, 8, 1);
+            }
+        } else if (game->gameMode != TRAINING && !savefile->settings.journey) {
+            std::string keyString =
+                getStringFromKey(savefile->settings.menuKeys.special3);
+
+            std::transform(keyString.begin(), keyString.end(),
+                           keyString.begin(), ::toupper);
+
+            aprintBig("Press " + keyString, 0, 6, 0);
+            aprintBig("to Skip Track", 0, 8, 0);
+        }
+
+        if (!end && savefile->settings.journey) {
+            // 旅程模式：恢复小字区 tilemap 条目，在下方两行叠加 8px 提示
+            setSmallTextArea(220, 1 + (savefile->settings.aspectRatio != 0),
+                             1, 12, 20);
+            aprints("Hold " +
+                        getStringFromKey(savefile->settings.menuKeys.special1),
+                    0, 42, 2);
+            aprints("to save graphics", 0, 49, 2);
+
+            aprints("Hold " +
+                        getStringFromKey(savefile->settings.menuKeys.special2),
+                    0, 61, 2);
+            aprints("to reset graphics", 0, 70, 2);
+        }
+
+        return;
+    }
+""",
+                 "menus.cpp: showStats 左上角统计/曲目提示 16px")
+
+    # 2. 三处切换详细统计的入口：清掉 16px 按键提示，并恢复小字区 tilemap 条目
+    def stats_clear_lines(indent):
+        return (
+            f"{indent}if (showingStats) {{\n"
+            f"{indent}    // 切到详细统计：清掉 16px 提示并恢复小字区 tilemap 条目\n"
+            f"{indent}    aprintClearArea(0, 2, 10, 8);\n"
+            f"{indent}    setSmallTextArea(220,\n"
+            f"{indent}                     1 + (savefile->settings.aspectRatio != 0),\n"
+            f"{indent}                     1, 12, 20);\n"
+            f"{indent}}}\n"
+        )
+
+    replace_once(menus_cpp,
+"""        if (key_hit(k.special1)) {
+            sfx(SFX_MENUCONFIRM);
+            showingStats = !showingStats;
+            clearSmallText();
+            showStats(showingStats, totalTime, ppsStr, true);
+""",
+"""        if (key_hit(k.special1)) {
+            sfx(SFX_MENUCONFIRM);
+            showingStats = !showingStats;
+""" + stats_clear_lines("            ") +
+"""            clearSmallText();
+            showStats(showingStats, totalTime, ppsStr, true);
+""",
+                 "menus.cpp: 结算页详细统计切换时清理 16px 提示")
+
+    replace_once(menus_cpp,
+"""            showingStats = !showingStats;
+            clearSmallText();
+            showStats(showingStats, totalTime, ppsStr, false);
+""",
+"""            showingStats = !showingStats;
+""" + stats_clear_lines("            ") +
+"""            clearSmallText();
+            showStats(showingStats, totalTime, ppsStr, false);
+""",
+                 "menus.cpp: 游戏中详细统计切换时清理 16px 提示")
+
+    replace_once(menus_cpp,
+"""                if (saveHoldTimer < holdThreshold) {
+                    sfx(SFX_MENUCONFIRM);
+                    showingStats = !showingStats;
+                    clearSmallText();
+                    showStats(showingStats, totalTime, ppsStr, false);
+""",
+"""                if (saveHoldTimer < holdThreshold) {
+                    sfx(SFX_MENUCONFIRM);
+                    showingStats = !showingStats;
+""" + stats_clear_lines("                    ") +
+"""                    clearSmallText();
+                    showStats(showingStats, totalTime, ppsStr, false);
+""",
+                 "menus.cpp: 旅程模式详细统计切换时清理 16px 提示")
+
+    # 3. showNowPlaying：右下角「正在播放：曲目」改 16px 大字
+    #    原 naprint 每首歌都会从 allocateStart 重新分配 tile，切歌多了会泄漏；
+    #    aprintBig 使用缓存字形，同时消除残影与泄漏。
+    replace_once(menus_cpp,
+"""        std::string label = "Now playing:";
+        int lx = rightEdge - getVariableWidth(label);
+        if (lx < 0)
+            lx = 0;
+        naprint(label, lx, 17 * 8);
+
+        int tx = rightEdge - getVariableWidth(trackName);
+        if (tx < 0)
+            tx = 0;
+        naprint(trackName, tx, 18 * 8);
+""",
+"""        // 16px 大字：右下角两行 (row 16..19)，每帧先清区避免切歌残影
+        aprintClearArea(14, 16, 16, 4);
+
+        std::string label = "Now playing:";
+        int lx = rightEdge - getVariableWidthBig(label);
+        if (lx < 14 * 8)
+            lx = 14 * 8;
+        aprintBig(label, lx / 8, 16, 0);
+
+        int tx = rightEdge - getVariableWidthBig(trackName);
+        if (tx < 14 * 8)
+            tx = 14 * 8;
+        aprintBig(trackName, tx / 8, 18, 0);
+""",
+                 "menus.cpp: 正在播放/曲目名 16px 大字")
+
+
 def patch_game_options_order(src):
     """把「CPU Battle」（电脑对战）移到开始游戏模式列表的第一项。
     仅调整 gameOptions 展示顺序，不涉及任何内部 key 匹配（均按字符串值判断）。
@@ -462,6 +1060,11 @@ def patch_big_menu(src):
                  "extern void naprintSpriteBig(std::string str, int tile);\n"
                  "extern void naprintSpriteOffsetBig(std::string str, int tile, int col);\n",
                  "text.h: naprintSpriteBig")
+    replace_once(text_h,
+                 "extern void aprintSprite(std::string str, int tile);\n",
+                 "extern void aprintSprite(std::string str, int tile);\n"
+                 "extern void aprintBig(std::string str, int x, int y, int palette);\n",
+                 "text.h: aprintBig")
 
     # include/menu.h：WordSprite 增加 tall 标志
     replace_once(menu_h,
