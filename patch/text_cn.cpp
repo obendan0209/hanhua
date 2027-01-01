@@ -119,11 +119,31 @@ static std::string cn_core(const std::string& s) {
     if (it != cn_translations.end()) return it->second;
 
     const std::string sep = " > ";
-    size_t p = s.find(sep);
-    if (p != std::string::npos) {
-        std::string l = s.substr(0, p), r = s.substr(p + sep.size());
-        std::string tl = cn_lookup(l), tr = cn_lookup(r);
-        if (tl != l || tr != r) return tl + sep + tr;
+    if (s.find(sep) != std::string::npos) {
+        // 递归翻译每一段路径（如 "设置 > Audio > Track List"），
+        // 避免只拆一次导致后段整串未命中翻译表
+        std::string out;
+        size_t pos = 0;
+        while (true) {
+            size_t p = s.find(sep, pos);
+            std::string seg =
+                (p == std::string::npos) ? s.substr(pos) : s.substr(pos, p - pos);
+            out += cn_core(seg);
+            if (p == std::string::npos) break;
+            out += sep;
+            pos = p + sep.size();
+        }
+        return out;
+    }
+
+    // 动态编号标签："Track 1" -> "曲目 1"
+    if (s.size() > 6 && s.compare(0, 6, "Track ") == 0) {
+        std::string rest = s.substr(6);
+        bool numeric = true;
+        for (char ch : rest) {
+            if (ch < '0' || ch > '9') numeric = false;
+        }
+        if (numeric) return "曲目 " + rest;
     }
 
     size_t c = s.find(": ");

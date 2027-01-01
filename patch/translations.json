@@ -524,5 +524,18 @@
     "R3": "R3",
     "ZL": "ZL",
     "ZR": "ZR"
+  },
+  "extra_fixes": {
+    "Track": "曲目",
+    "In-Game:": "游戏中：",
+    "(empty)": "（空）",
+    "New Record": "新纪录",
+    "Name:": "姓名：",
+    "Name: ": "姓名：",
+    "Room pass:": "房间密码：",
+    "Room pass: ": "房间密码：",
+    "Pick a unique room": "取一个独特的房间名",
+    "to join/create": "以加入或创建",
+    "DONE": "完成"
   }
 }

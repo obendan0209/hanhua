@@ -168,6 +168,10 @@ def install_to_src(src):
     patch_confirm_save_big(src)
     # 20. 右上角模式/难度（对战、简单等）16px 大字
     patch_mode_text_big(src)
+    # 21. 结算/失败界面改为左右对称双光标，不遮挡文字、不丢右侧光标
+    patch_end_screen_cursor(src)
+    # 22. 详细统计行距 7px -> 9px，消除中文挤成一团并限制在屏内
+    patch_stats_readable(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -1075,8 +1079,10 @@ def patch_end_screen_big(src):
          'aprintClearArea(13, nameHeight, 10, 2);', "姓名区清屏高度", 1),
         ('aprint(result, 13, nameHeight);',
          'aprintBig(result, 13, nameHeight, 0);', "姓名输入", 1),
+        # aprintBig 的 x 是 8px tile 列，16px 大写 ASCII 每字符仍只占 1 tile，
+        # 因此光标步进必须是 cursor（不是 cursor*2），否则输入越多偏右越远
         ('aprint("_", 13 + cursor, nameHeight);',
-         'aprintBig("_", 13 + cursor * 2, nameHeight, 0);', "输入光标", 3),
+         'aprintBig("_", 13 + cursor, nameHeight, 0);', "输入光标", 3),
     ]:
         replace_exact(main_cpp, old, new, "main.cpp: nameInput " + label, expect=expect)
 
@@ -1108,9 +1114,11 @@ def patch_cpu_start_big(src):
 """                int x =
                     240 / 2 - ((43 + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 10;
 """,
-"""                int x = 240 / 2 -
+"""                // 右侧光标相对左侧多减 14（而非 8），补偿仿射精灵的偏移，
+                // 使左右光标中心恰好围绕 120 对称，不出现「文字居中、光标偏右」
+                int x = 240 / 2 -
                         (startSprite.width / 2 + 12 + offset) * ((i) ? -1 : 1) -
-                        ((i) ? 8 : 0);
+                        ((i) ? 14 : 0);
 """,
                  "screenPlayOptions.cpp: START 两侧光标对称收拢")
 
@@ -1651,6 +1659,100 @@ def patch_play_options(src):
                     "                    sprite_set_pos(cursorSprites[i], x, y - 5);",
                     "                    sprite_set_pos(cursorSprites[i], x, y + 4);",
                     "screenPlayOptions.cpp: cursor y")
+
+
+def patch_end_screen_cursor(src):
+    """结算/失败画面（GameScene::endScreenSetup）原版仅有一个左侧光标，
+    16px 中文选项下压住「再来一局」首字且右侧光标丢失。改为按当前选项
+    实际宽度左右对称摆放两个光标，并同步到 24px 大行距。
+    """
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+
+    replace_once(menus_cpp,
+"""    int cursorFloat = 0;
+    OBJ_ATTR* cursorSprite;
+
+    loadSpriteTiles(16 * 7, blockSprite, 1, 1);
+    cursorSprite = &obj_buffer[1];
+    sprite_hide(cursorSprite);
+""",
+"""    int cursorFloat = 0;
+    OBJ_ATTR* cursorSprites[2];
+
+    loadSpriteTiles(16 * 7, blockSprite, 1, 1);
+    for (int i = 0; i < 2; i++) {
+        cursorSprites[i] = &obj_buffer[1 + i];
+        sprite_hide(cursorSprites[i]);
+    }
+""",
+                 "menus.cpp: 结算双光标初始化")
+
+    replace_once(menus_cpp,
+"""        sprite_unhide(cursorSprite, 0);
+        sprite_set_attr(cursorSprite, ShapeSquare, 0, 7 * 16, 5, 0);
+        sprite_enable_affine(cursorSprite, 6, true);
+        sprite_set_size(cursorSprite, scale, 6);
+
+        int x = 240 / 2 - ((20) + offset + 4) - 16;
+
+        const int optionOffset = finalMatch ? 3 : 0;
+        sprite_set_pos(cursorSprite, x,
+                       optionsHeight * 8 + optionOffset + selection * 24 - 5);
+""",
+"""        const int optionOffset = finalMatch ? 3 : 0;
+        // 按当前选中项的 16px 实际宽度左右对称环绕，不遮挡文字
+        int len = wordSprites[1 + selection].width;
+        for (int i = 0; i < 2; i++) {
+            sprite_unhide(cursorSprites[i], 0);
+            sprite_set_attr(cursorSprites[i], ShapeSquare, 0, 7 * 16, 5, 0);
+            sprite_enable_affine(cursorSprites[i], 6 + i, true);
+            sprite_set_size(cursorSprites[i], scale, 6 + i);
+
+            int x = 240 / 2 -
+                    (len / 2 + 12 + offset) * ((i) ? -1 : 1) -
+                    ((i) ? 14 : 0);
+
+            sprite_set_pos(cursorSprites[i], x,
+                           optionsHeight * 8 + optionOffset + selection * 24 -
+                               5);
+        }
+""",
+                 "menus.cpp: 结算双光标对称定位与 24px 行距")
+
+
+def patch_stats_readable(src):
+    """GameScene::showStats 的详细统计原为 7px 行距，8px 中文汉字上下重叠
+    挤成一团。改为 9px 行距（每汉字之间留 1px 净空），并最多显示 17 行，
+    防止超出 160px 小字区。
+    """
+    import re
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+    s = open(menus_cpp, encoding="utf-8").read()
+    start = s.index("void GameScene::showStats(bool moreStats,")
+    end = s.index("int GameScene::pauseMenu() {", start)
+    body = s[start:end]
+
+    anchor = "    int counter = 0;\n\n    int g = game->gameMode;\n"
+    assert body.count(anchor) == 1
+    head, tail = body.split(anchor, 1)
+
+    pat = re.compile(r"aprints\((.*?),\s*0,\s*7 \* counter\+\+,\s*2\);", re.S)
+    tail, n = pat.subn(lambda m: "statLine(%s);" % m.group(1), tail)
+    if n != 28:
+        raise RuntimeError("showStats 详细统计行期望 28 处，实际 %d 处" % n)
+    assert "7 * counter++" not in tail
+
+    tail = (
+"""    int counter = 0;
+    auto statLine = [&](const std::string& s) {
+        if (counter >= 17) return;
+        aprints(s, 0, 9 * counter++, 2);
+    };
+
+    int g = game->gameMode;
+""" + tail)
+    replace_once(menus_cpp, s[start:end], head + tail,
+                 "menus.cpp: 详细统计 9px 行距且限 17 行")
 
 
 def main():
