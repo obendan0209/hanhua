@@ -42,6 +42,72 @@ const int allocateStart = 124;
 // 按 codepoint 缓存已分配的静态汉字 tile，clearText() 时一并清空。
 static std::unordered_map<unsigned int, int> aprintCjkCache;
 
+// 16px 大字 tilemap 缓存：每个字形占 2x2=4 个连续 tile，key = (codepoint<<4)|palette
+static std::unordered_map<unsigned int, int> aprintBigCache;
+static int allocBigGlyph(unsigned int cp, int pal) {
+    const unsigned int key = (cp << 4) | (pal & 0xf);
+    auto it = aprintBigCache.find(key);
+    if (it != aprintBigCache.end())
+        return it->second;
+
+    const int base = textAllocateTile();
+    textAllocateTile();
+    textAllocateTile();
+    textAllocateTile();
+
+    auto put = [&](int px, int py, int color) {
+        if (!color) return;
+        const int t = base + (py >> 3) * 2 + (px >> 3);
+        setTilesetPixel(2, t, px & 7, py & 7, color);
+    };
+
+    if (cp >= 0x80 && cn_glyph_map.count(cp)) {
+        const unsigned char* bits =
+            &cn_font_big_bin[cn_glyph_map.at(cp) * CN_BIG_FONT_BYTES_PER_GLYPH];
+        for (int py = 0; py < CN_BIG_FONT_SIZE; py++)
+            for (int px = 0; px < CN_BIG_FONT_SIZE; px++)
+                put(px, py, cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE));
+    } else if (cp >= 32 && cp < 128) {
+        const int ch = cp - 32;
+        TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
+        for (int py = 0; py < fontHeight; py++) {
+            int row = src->data[py];
+            if (!row) continue;
+            for (int px = 0; px < 8; px++) {
+                int color = (row >> (4 * px)) & 0xf;
+                if (!color) continue;
+                put(px * 2, py * 2, color);
+                put(px * 2 + 1, py * 2, color);
+                put(px * 2, py * 2 + 1, color);
+                put(px * 2 + 1, py * 2 + 1, color);
+            }
+        }
+    }
+    aprintBigCache[key] = base;
+    return base;
+}
+
+// 16px 大字 tilemap 绘制（x/y 为 8x8 tile 坐标，每字符宽 2 tiles、高 2 tiles）
+void aprintBig(std::string str, int x, int y, int palette) {
+    str = cn_translate(str);
+    const int pal = 15 - palette;
+    int cursor = 0;
+    for (int i = 0; i < (int)str.length();) {
+        Utf8Char u = decodeUtf8(str, i);
+        if (u.codepoint == ' ') {
+            cursor += 1;
+        } else {
+            int base = allocBigGlyph(u.codepoint, pal);
+            setTile(29, x + cursor, y,     tileBuild(base,     false, false, pal));
+            setTile(29, x + cursor + 1, y, tileBuild(base + 1, false, false, pal));
+            setTile(29, x + cursor, y + 1, tileBuild(base + 2, false, false, pal));
+            setTile(29, x + cursor + 1, y + 1, tileBuild(base + 3, false, false, pal));
+            cursor += 2;
+        }
+        i += u.byteLen;
+    }
+}
+
 // 中文点阵为 4bpp，与主调色板 fontPalettes[lightMode][1] 一致：
 //   0=透明, 2=#f8f8f8白(主笔画), 3=#505050深灰, 4=#c8d8e0浅灰(抗锯齿边缘)。
 // gen_cn_font.py 直接输出 2/4 灰阶值，逐像素写入即可，与原版英文 font1tiles_bin
@@ -253,6 +319,7 @@ void clearText() {
     clearTiles(2, allocateStart, allocatedTiles);
     allocatedTiles = 0;
     aprintCjkCache.clear();
+    aprintBigCache.clear();
 
     if (textArea == nullptr)
         return;
