@@ -150,6 +150,8 @@ def install_to_src(src):
     patch_game_options_order(src)
     # 11. Switch 系统显示名与图标：俄罗斯方块：Apotris + 用户上传图标
     patch_switch_icon_and_title(src)
+    # 12. 游戏内 HUD：仅中文标签 16px，数字/英文保持 8px 同源字库
+    patch_game_hud_big_labels(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -173,6 +175,231 @@ def patch_switch_icon_and_title(src):
     shutil.copyfile(os.path.join(HERE, "switchMakeNRO.py"),
                     os.path.join(tools_dir, "switchMakeNRO.py"))
     print("覆盖: tools/switchMakeNRO.py (NACP 显示名 = 俄罗斯方块：Apotris)")
+
+
+def patch_game_hud_big_labels(src):
+    """游戏内 HUD：仅中文标签用 16px 大字，数字/英文保持 8px 同源字库。
+
+    WordSprite 新增 autoTallCjk 标志：setText 时若翻译后的文本含 UTF-8 中文，
+    自动切到 tall=true（16px），否则 tall=false（8px）；setTextNum 强制 8px。
+    仅 GameScene 的 wordSprites[0..7] 启用，Combo/Streak[8..11] 保持 8px。
+
+    tile 布局（避开 640..647 finesse、912..980 背景阴影块）：
+      wordSprites 交替 24/12 tiles：672..887
+        标签位 [0,2,4,6] 各 24 tiles，数值位 [1,3,5,7] 各 12 tiles
+      creditSprites：576..611（原 816..851 迁出）
+    行距：16px 标签占 16px 高，数值 y 下移一行避免重叠。
+    """
+    menu_h = os.path.join(src, "include", "menu.h")
+    menu_sys = os.path.join(src, "source", "menuSystem.cpp")
+    game_cpp = os.path.join(src, "source", "game.cpp")
+
+    # 1. menu.h：新增 autoTallCjk 字段与 setter
+    replace_once(menu_h,
+                 "    bool tall = false;  // 菜单大字：32x16 sprite + 16x16 点阵\n"
+                 "    void setTall(bool t) { tall = t; }\n",
+                 "    bool tall = false;  // 菜单大字：32x16 sprite + 16x16 点阵\n"
+                 "    bool autoTallCjk = false;  // 游戏内 HUD：中文标签自动 16px，数字保持 8px\n"
+                 "    void setTall(bool t) { tall = t; }\n"
+                 "    void setAutoTallCjk(bool v) { autoTallCjk = v; }\n",
+                 "menu.h: autoTallCjk 字段")
+
+    # 2. menuSystem.cpp：cnHasCjk 辅助 + 改造 setText / setTextNum
+    cjk_helper = (
+        "// 判断 UTF-8 文本是否含中文（首字节 >= 0xC0），用于 HUD 中文标签自动大字\n"
+        "static bool cnHasCjk(const std::string& s) {\n"
+        "    for (unsigned char c : s)\n"
+        "        if (c >= 0xC0) return true;\n"
+        "    return false;\n"
+        "}\n\n"
+    )
+    replace_once(menu_sys,
+                 "void WordSprite::setText(const std::string& _text) {\n",
+                 cjk_helper + "void WordSprite::setText(const std::string& _text) {\n",
+                 "menuSystem.cpp: cnHasCjk 辅助")
+
+    replace_once(menu_sys,
+                 "void WordSprite::setText(const std::string& _text) {\n"
+                 "    if (_text == text)\n"
+                 "        return;\n"
+                 "\n"
+                 "    text = _text;\n"
+                 "\n"
+                 "    if (text.empty()) {\n"
+                 "        clearSpriteTiles(startTiles, (big) ? 20 : 12, 1);\n"
+                 "        return;\n"
+                 "    }\n"
+                 "\n"
+                 "    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);\n"
+                 "\n"
+                 "    clearSpriteTiles(startTiles,\n"
+                 "                     tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);\n"
+                 "\n"
+                 "    if (tall) naprintSpriteBig(text, startTiles);\n"
+                 "    else naprintSprite(text, startTiles);\n"
+                 "}\n",
+                 "void WordSprite::setText(const std::string& _text) {\n"
+                 "    bool newTall = autoTallCjk ? cnHasCjk(cnTranslate(_text)) : tall;\n"
+                 "    if (_text == text && newTall == tall)\n"
+                 "        return;\n"
+                 "\n"
+                 "    text = _text;\n"
+                 "    tall = newTall;\n"
+                 "\n"
+                 "    if (text.empty()) {\n"
+                 "        clearSpriteTiles(startTiles,\n"
+                 "                         autoTallCjk ? (big ? 40 : 24)\n"
+                 "                                     : ((big) ? 20 : 12), 1);\n"
+                 "        return;\n"
+                 "    }\n"
+                 "\n"
+                 "    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);\n"
+                 "\n"
+                 "    clearSpriteTiles(startTiles,\n"
+                 "                     autoTallCjk ? (big ? 40 : 24)\n"
+                 "                                 : (tall ? (big ? 40 : 24)\n"
+                 "                                         : ((big) ? 20 : 12)), 1);\n"
+                 "\n"
+                 "    if (tall) naprintSpriteBig(text, startTiles);\n"
+                 "    else naprintSprite(text, startTiles);\n"
+                 "}\n",
+                 "menuSystem.cpp: setText autoTallCjk")
+
+    replace_once(menu_sys,
+                 "void WordSprite::setTextNum(int n) {\n"
+                 "    char buff[64];\n"
+                 "    posprintf(buff, \"%d\", n);\n"
+                 "\n"
+                 "    std::string _text = buff;\n"
+                 "    if (_text == text)\n"
+                 "        return;\n"
+                 "\n"
+                 "    text = _text;\n"
+                 "\n"
+                 "    if (text.empty()) {\n"
+                 "        clearSpriteTiles(startTiles, (big) ? 20 : 12, 0);\n"
+                 "        return;\n"
+                 "    }\n"
+                 "\n"
+                 "    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);\n"
+                 "\n"
+                 "    clearSpriteTiles(startTiles,\n"
+                 "                     tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);\n"
+                 "\n"
+                 "    if (tall) naprintSpriteBig(text, startTiles);\n"
+                 "    else naprintSprite(text, startTiles);\n"
+                 "}\n",
+                 "void WordSprite::setTextNum(int n) {\n"
+                 "    char buff[64];\n"
+                 "    posprintf(buff, \"%d\", n);\n"
+                 "\n"
+                 "    std::string _text = buff;\n"
+                 "    if (_text == text && !(autoTallCjk && tall))\n"
+                 "        return;\n"
+                 "\n"
+                 "    text = _text;\n"
+                 "    if (autoTallCjk) tall = false;\n"
+                 "\n"
+                 "    if (text.empty()) {\n"
+                 "        clearSpriteTiles(startTiles,\n"
+                 "                         autoTallCjk ? (big ? 40 : 24)\n"
+                 "                                     : ((big) ? 20 : 12), 0);\n"
+                 "        return;\n"
+                 "    }\n"
+                 "\n"
+                 "    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);\n"
+                 "\n"
+                 "    clearSpriteTiles(startTiles,\n"
+                 "                     autoTallCjk ? (big ? 40 : 24)\n"
+                 "                                 : (tall ? (big ? 40 : 24)\n"
+                 "                                         : ((big) ? 20 : 12)), 1);\n"
+                 "\n"
+                 "    if (tall) naprintSpriteBig(text, startTiles);\n"
+                 "    else naprintSprite(text, startTiles);\n"
+                 "}\n",
+                 "menuSystem.cpp: setTextNum autoTallCjk")
+
+    # 3. game.cpp GameScene::init：交替 tile 布局 + 启用 autoTallCjk
+    replace_once(game_cpp,
+                 "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
+                 "        wordSprites[i].setup(i, 40 + i * 3, 672 + i * 12, false);\n"
+                 "\n"
+                 "    for (int i = 0; i < 3; i++)\n"
+                 "        creditSprites[i].setup(i, 90 + i * 3, 672 + (MAX_WORD_SPRITES + i) * 12,\n"
+                 "                               false);\n",
+                 "    // HUD 中文标签 16px（24 tiles），数字 8px（12 tiles）；\n"
+                 "    // 交替布局 672..887，避开 640..647 与 912..980 背景阴影块\n"
+                 "    static const int hudTiles[MAX_WORD_SPRITES] = {\n"
+                 "        672, 696, 708, 732, 744, 768, 780, 804, 816, 840, 852, 876};\n"
+                 "    for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
+                 "        wordSprites[i].setup(i, 40 + i * 3, hudTiles[i], false);\n"
+                 "        if (i < 8) wordSprites[i].setAutoTallCjk(true);\n"
+                 "    }\n"
+                 "\n"
+                 "    for (int i = 0; i < 3; i++)\n"
+                 "        creditSprites[i].setup(i, 90 + i * 3, 576 + i * 12, false);\n",
+                 "game.cpp: GameScene::init HUD tile 布局")
+
+    # 4. game.cpp showTimer：Finesse 数值与 handlingTest 三行下移避让
+    replace_in_func(game_cpp, "void GameScene::showTimer() {",
+                    "        wordSprites[5].setTextNum(game->finesseFaults);\n"
+                    "        wordSprites[5].show(9 * 8 - wordSprites[5].width, 15 * 8, 15);",
+                    "        wordSprites[5].setTextNum(game->finesseFaults);\n"
+                    "        wordSprites[5].show(9 * 8 - wordSprites[5].width, 16 * 8, 15);",
+                    "game.cpp: showTimer Finesse 数值 y")
+    replace_in_func(game_cpp, "void GameScene::showTimer() {",
+                    "            wordSprites[1].show(x * 8, 2 * 8, 15);",
+                    "            wordSprites[1].show(x * 8, 3 * 8, 15);",
+                    "game.cpp: showTimer handlingTest 按键 y")
+    replace_in_func(game_cpp, "void GameScene::showTimer() {",
+                    "            wordSprites[2].setText(\"to exit\");\n"
+                    "            wordSprites[2].show(x * 8, 3 * 8, 15);",
+                    "            wordSprites[2].setText(\"to exit\");\n"
+                    "            wordSprites[2].show(x * 8, 5 * 8, 15);",
+                    "game.cpp: showTimer handlingTest to exit y")
+
+    # 5. game.cpp showText：各数值下移一行，避免与 16px 中文标签重叠
+    hud_y_fixes = [
+        ("                wordSprites[3].setTextNum(game->level);\n"
+         "                wordSprites[3].show(9 * 8 - wordSprites[3].width, 15 * 8, 15);",
+         "                wordSprites[3].setTextNum(game->level);\n"
+         "                wordSprites[3].show(9 * 8 - wordSprites[3].width, 16 * 8, 15);",
+         "game.cpp: showText Marathon Level 数值 y"),
+        ("        wordSprites[1].setTextNum(game->pieceCounter);\n"
+         "        wordSprites[1].show(9 * 8 - wordSprites[1].width, 15 * 8, 15);",
+         "        wordSprites[1].setTextNum(game->pieceCounter);\n"
+         "        wordSprites[1].show(9 * 8 - wordSprites[1].width, 16 * 8, 15);",
+         "game.cpp: showText Dig Pieces 数值 y"),
+        ("        wordSprites[7].setTextNum(n);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 18 * 8, 15);",
+         "        wordSprites[7].setTextNum(n);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 19 * 8, 15);",
+         "game.cpp: showText Lines 数值 y"),
+        ("        wordSprites[7].setText(str);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 18 * 8, 15);",
+         "        wordSprites[7].setText(str);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 19 * 8, 15);",
+         "game.cpp: showText Blitz 数值 y"),
+        ("        wordSprites[7].setTextNum(game->linesSent);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 18 * 8, 15);",
+         "        wordSprites[7].setTextNum(game->linesSent);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 19 * 8, 15);",
+         "game.cpp: showText Attack 数值 y"),
+        ("        wordSprites[5].setTextNum(game->linesCleared);\n"
+         "        wordSprites[5].show(9 * 8 - wordSprites[5].width, 15 * 8, 15);",
+         "        wordSprites[5].setTextNum(game->linesCleared);\n"
+         "        wordSprites[5].show(9 * 8 - wordSprites[5].width, 16 * 8, 15);",
+         "game.cpp: showText Zen Lines 数值 y"),
+        ("        wordSprites[7].setTextNum(game->linesCleared +\n"
+         "                                  savefile->boards.zenLines);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 18 * 8, 15);",
+         "        wordSprites[7].setTextNum(game->linesCleared +\n"
+         "                                  savefile->boards.zenLines);\n"
+         "        wordSprites[7].show(9 * 8 - wordSprites[7].width, 19 * 8, 15);",
+         "game.cpp: showText Zen Total 数值 y"),
+    ]
+    for old, new, label in hud_y_fixes:
+        replace_in_func(game_cpp, "void GameScene::showText() {", old, new, label)
 
 
 def patch_game_options_order(src):
