@@ -2411,10 +2411,10 @@ def patch_arrow_shadows(src):
         sprite_hide(arrowSprites[i]);
     }
 """
-    new = """    loadSpriteTiles(1, sprite41tiles_bin, 4, 1);
+    new = """    loadSpriteTiles(1, sprite41tiles_bin, 8, 1);
     for (int i = 0; i < 2; i++) {
         arrowSprites[i] = &obj_buffer[3 + i];
-        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 1 + i * 2, 15, 0);
+        sprite_set_attr(arrowSprites[i], ShapeSquare, 1, 1 + i * 4, 15, 0);
         sprite_hide(arrowSprites[i]);
     }
 """
@@ -2423,7 +2423,12 @@ def patch_arrow_shadows(src):
     if cnt != 2:
         raise RuntimeError("scene.cpp 箭头初始化期望 2 处，实际 %d 处" % cnt)
     open(sc, "w", encoding="utf-8").write(sc_txt.replace(old, new))
-    print("打补丁: scene.cpp: 上下箭头独立图块右下阴影 (2 处)")
+    print("打补丁: scene.cpp: 上下箭头改用 8px 字库 ∧∨ 同款风格 (2 处)")
+
+    replace_once(sc,
+                 "        sprite_set_pos(arrowSprites[0], 240 / 2 - 8, startY - 11);\n",
+                 "        sprite_set_pos(arrowSprites[0], 240 / 2 - 8, startY - 16);\n",
+                 "scene.cpp: 16x16 上箭头避开首行与路径标题")
 
     replace_once(sg,
 """    loadSpriteTiles(910, sprite41tiles_bin, 2, 1);
@@ -2437,14 +2442,14 @@ def patch_arrow_shadows(src):
         sprite_hide(arrowSprites[i]);
     }
 """,
-"""    loadSpriteTiles(910, sprite41tiles_bin, 4, 1);
+"""    loadSpriteTiles(910, sprite41tiles_bin, 8, 1);
     for (int i = 0; i < 2; i++) {
         arrowSprites[i] = &obj_buffer[21 + i];
-        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 910 + i * 2, 15, 0);
+        sprite_set_attr(arrowSprites[i], ShapeSquare, 1, 910 + i * 4, 15, 0);
         sprite_hide(arrowSprites[i]);
     }
 """,
-                 "screenGraphics.cpp: 上下箭头独立图块右下阴影")
+                 "screenGraphics.cpp: 上下箭头改用 8px 字库 ∧∨ 同款风格")
 
 
 def main():
