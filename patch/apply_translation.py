@@ -172,6 +172,12 @@ def install_to_src(src):
     patch_end_screen_cursor(src)
     # 22. 详细统计行距 7px -> 9px，消除中文挤成一团并限制在屏内
     patch_stats_readable(src)
+    # 23. 16px 场景光标统一垂直居中 + 设置页/难度页左右双光标拆分
+    patch_cursor_alignment(src)
+    # 24. 暂停左上提示清残留 + 正在播放合并单行下移，避开「退出」
+    patch_pause_hints_and_nowplaying(src)
+    # 25. Switch 左摇杆映射为方向键（菜单与游戏内均可用）
+    patch_joystick(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -1753,6 +1759,199 @@ def patch_stats_readable(src):
 """ + tail)
     replace_once(menus_cpp, s[start:end], head + tail,
                  "menus.cpp: 详细统计 9px 行距且限 17 行")
+
+
+def patch_cursor_alignment(src):
+    """统一 16px 大字行光标的垂直位置：8px 方块光标放在 文字 y + 4，
+    使光标中心与 16px 文字中心重合（此前结算/暂停/START/保存确认仍是 y-5，
+    主菜单/设置页已是 y+4，故出现「有的偏上有的偏下」）。
+    另外拆开 OptionListScene / PlayOptionScene 选项列表中两个重叠在标签左侧的
+    方块光标，改为左右各一个环绕整行，带呼吸同步，不遮挡文字。
+    """
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+    spo = os.path.join(src, "source", "screenPlayOptions.cpp")
+    scene_cpp = os.path.join(src, "source", "scene.cpp")
+    title_cpp = os.path.join(src, "source", "screenTitle.cpp")
+
+    # 1. 结算/失败画面（GameScene::endScreenSetup）
+    replace_once(menus_cpp,
+"""            sprite_set_pos(cursorSprites[i], x,
+                           optionsHeight * 8 + optionOffset + selection * 24 -
+                               5);
+""",
+"""            sprite_set_pos(cursorSprites[i], x,
+                           optionsHeight * 8 + optionOffset + selection * 24 +
+                               4);
+""",
+                 "menus.cpp: 结算双光标垂直居中")
+
+    # 2. 暂停菜单（GameScene::pauseMenu）
+    replace_once(menus_cpp,
+"""            sprite_set_pos(cursorSprites[i], x,
+                           optionsHeight * 8 + selection * 20 - 5);
+""",
+"""            sprite_set_pos(cursorSprites[i], x,
+                           optionsHeight * 8 + selection * 20 + 4);
+""",
+                 "menus.cpp: 暂停双光标垂直居中")
+
+    # 3. 玩法选项页「开始」按钮两侧光标（文字 show y=132，16px 大字）
+    replace_once(spo,
+"""                sprite_set_pos(cursorSprites[i], x, 132 - 5);
+""",
+"""                sprite_set_pos(cursorSprites[i], x, 132 + 4);
+""",
+                 "screenPlayOptions.cpp: START 光标垂直居中")
+
+    # 4. 保存更改确认页（文字 show y=104，16px 大字）
+    replace_in_func(title_cpp, "void ConfirmSaveScene::draw() {",
+                    "        sprite_set_pos(cursorSprites[i], x, y - 5);",
+                    "        sprite_set_pos(cursorSprites[i], x, y + 4);",
+                    "screenTitle.cpp: 保存确认光标垂直居中")
+
+    # 5. OptionListScene（设置页）：内层 bool offset 遮蔽了外层呼吸值，
+    #    且两个光标都放在同一个左侧 x。改为左侧贴标签、右侧贴选项值。
+    replace_once(scene_cpp,
+"""                int x = startX - ((8) + offset + 4) - 4;
+
+                sprite_set_pos(cursorSprites[i], x, y + 4);
+""",
+"""                const int breath = (sinLut(cursorFloat) * 2) >> 12;
+                int x = (i == 0)
+                            ? (startX - ((8) + breath + 4) - 4)
+                            : ((endX) * 8 + 8 + breath);
+
+                sprite_set_pos(cursorSprites[i], x, y + 4);
+""",
+                 "scene.cpp: 设置页左右双光标拆分")
+
+    # 6. PlayOptionScene（难度等玩法选项页）：同样两个光标重叠在左侧
+    replace_once(spo,
+"""                    int x = startX - ((8) + offset + 4) - 4;
+
+                    sprite_set_pos(cursorSprites[i], x, y + 4);
+""",
+"""                    int x = (i == 0)
+                                ? (startX - ((8) + offset + 4) - 4)
+                                : ((endX) * 8 + 8 + offset);
+
+                    sprite_set_pos(cursorSprites[i], x, y + 4);
+""",
+                 "screenPlayOptions.cpp: 难度页左右双光标拆分")
+
+
+def patch_pause_hints_and_nowplaying(src):
+    """暂停界面左侧提示与右下角曲目标题：
+      - 16px 按键提示原本只清 row2..9，textArea 的 row1 里残留上一轮的
+        8px「按 L」小字，与大字叠成乱码；扩到 row1 并清小字区像素。
+      - 「正在播放：」两行 16px 大字画在 row16..19，正好压住暂停菜单的
+        「退出」行；改为合并成一行贴到最底部 row18..19，水平右对齐。
+    """
+    menus_cpp = os.path.join(src, "source", "menus.cpp")
+
+    replace_once(menus_cpp,
+"""        aprintClearArea(0, 2, 10, 8);
+        aprintBig("Press " +
+""",
+"""        // 清掉 textArea 里残留的 8px 提示像素与 row1 的 tilemap 条目，
+        // 否则 8px「按 L」会与 16px 大字叠在一起显示成乱码
+        clearSmallText();
+        aprintClearArea(0, 1, 10, 9);
+        aprintBig("Press " +
+""",
+                 "menus.cpp: 暂停左上提示清除残留")
+
+    replace_once(menus_cpp,
+"""        // 16px 大字：右下角两行 (row 16..19)，每帧先清区避免切歌残影
+        aprintClearArea(14, 16, 16, 4);
+
+        std::string label = "Now playing:";
+        int lx = rightEdge - getVariableWidthBig(label);
+        if (lx < 14 * 8)
+            lx = 14 * 8;
+        aprintBig(label, lx / 8, 16, 0);
+
+        int tx = rightEdge - getVariableWidthBig(trackName);
+        if (tx < 14 * 8)
+            tx = 14 * 8;
+        aprintBig(trackName, tx / 8, 18, 0);
+""",
+"""        // 合并为一行 16px 大字贴在最底部 (row 18..19)，避开暂停菜单
+        // 「退出」行 (y=128..144) 与右上角模式文字；先清掉旧的两行区域。
+        aprintClearArea(0, 16, 30, 4);
+
+        std::string line = "正在播放：" + trackName;
+        // 按 aprintBig 的实际 tile 步进算宽度：中文 2 tiles、ASCII 1 tile
+        int tiles = 0;
+        for (size_t i = 0; i < line.size();) {
+            unsigned char c = (unsigned char)line[i];
+            int clen = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3
+                       : (c >= 0xC0) ? 2 : 1;
+            tiles += (clen > 1) ? 2 : 1;
+            i += clen;
+        }
+        int x = 30 - tiles;
+        if (x < 0) x = 0;
+        aprintBig(line, x, 18, 0);
+""",
+                 "menus.cpp: 正在播放合并单行下移")
+
+
+def patch_joystick(src):
+    """Switch 平台：把左摇杆映射为方向键，与实体方向键共用同一套
+    DAS/ARR（游戏内）与 key_hit（菜单）。带死区，不改变任何按键绑定。
+    """
+    sw = os.path.join(src, "source", "liba_switch.cpp")
+
+    replace_once(sw,
+"""SDL_Window* window;
+SDL_Renderer* renderer;
+SDL_Texture* texture;
+""",
+"""SDL_Window* window;
+SDL_Renderer* renderer;
+SDL_Texture* texture;
+SDL_Joystick* joystick = nullptr;  // 左摇杆 -> 方向键映射
+""",
+                 "liba_switch.cpp: 摇杆句柄")
+
+    replace_once(sw,
+"""    SDL_JoystickOpen(0);
+""",
+"""    joystick = SDL_JoystickOpen(0);
+""",
+                 "liba_switch.cpp: 保存摇杆句柄")
+
+    replace_once(sw,
+"""    previousKeys = currentKeys;
+    currentKeys.clear();
+
+    currentKeys = currentlyPressed;
+}
+""",
+"""    previousKeys = currentKeys;
+    currentKeys.clear();
+
+    currentKeys = currentlyPressed;
+
+    // 左摇杆映射为方向键：菜单里 key_hit 只在推杆的瞬间触发一次，
+    // 游戏内 key_is_down 持续为真，由游戏自身的 DAS/ARR 负责连移。
+    if (joystick != nullptr) {
+        const int deadZone = 12000;  // SDL 摇杆范围 -32768..32767
+        const int ax = SDL_JoystickGetAxis(joystick, 0);
+        const int ay = SDL_JoystickGetAxis(joystick, 1);
+        if (ax < -deadZone)
+            currentKeys.insert(KEY_LEFT);
+        else if (ax > deadZone)
+            currentKeys.insert(KEY_RIGHT);
+        if (ay < -deadZone)
+            currentKeys.insert(KEY_UP);
+        else if (ay > deadZone)
+            currentKeys.insert(KEY_DOWN);
+    }
+}
+""",
+                 "liba_switch.cpp: 左摇杆注入方向键")
 
 
 def main():

@@ -26,6 +26,7 @@
 #include <posprintf.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "font1tiles_bin.h"
@@ -41,8 +42,12 @@ const int allocateStart = 124;
 // 每次为汉字分配新 tile（否则 allocatedTiles 无限增长、越界覆盖 VRAM 导致崩溃与残影）。
 // 按 codepoint 缓存已分配的静态汉字 tile，clearText() 时一并清空。
 static std::unordered_map<unsigned int, int> aprintCjkCache;
-// clearText() 中需清空大字缓存，在此前置声明
+// clearText() 中需清空大字缓存，在此前置声明（key 仅为 codepoint，
+// 同一字形不同调色板由 tilemap 条目的 pal 决定，无需重复分配 tile）
 static std::unordered_map<unsigned int, int> aprintBigCache;
+// 16px 大字字形占用的 tileset tile；clearSmallText() 借此跳过它们，
+// 避免清理小字区时误删大字字形缓存导致缺笔画/乱码
+static std::unordered_set<unsigned int> bigGlyphTiles;
 
 // 中文点阵为 4bpp，与主调色板 fontPalettes[lightMode][1] 一致：
 //   0=透明, 2=#f8f8f8白(主笔画), 3=#505050深灰, 4=#c8d8e0浅灰(抗锯齿边缘)。
@@ -289,6 +294,7 @@ void clearText() {
     allocatedTiles = 0;
     aprintCjkCache.clear();
     aprintBigCache.clear();
+    bigGlyphTiles.clear();
 
     if (textArea == nullptr)
         return;
@@ -320,9 +326,16 @@ void setSmallTextArea(int tid, int startX, int startY, int endX, int endY) {
 void clearSmallText() {
     if (textArea == nullptr)
         return;
-    clearTiles(2, textArea->tileId,
-               (textArea->endX - textArea->startX + 1) *
-                   (textArea->endY - textArea->startY));
+    const int count = (textArea->endX - textArea->startX + 1) *
+                      (textArea->endY - textArea->startY);
+    // 逐 tile 清理，跳过 16px 大字字形缓存占用的 tile（512 tiles 空间里
+    // 小字区与动态字形区有重叠，整段 memset 会把大字打碎成乱码）
+    for (int i = 0; i < count; i++) {
+        const int tile = textArea->tileId + i;
+        if (bigGlyphTiles.count(tile))
+            continue;
+        clearTiles(2, tile, 1);
+    }
 }
 
 void resetSmallText() {
@@ -372,23 +385,24 @@ const u16 font3x5[96] = {
 
 const int fontHeight = 8;
 // 16px 大字 tilemap 缓存：每个字形占 2x2=4 个连续 tile，key = (codepoint<<4)|palette
-static int allocBigGlyph(unsigned int cp, int pal) {
-    const unsigned int key = (cp << 4) | (pal & 0xf);
-    auto it = aprintBigCache.find(key);
+static int allocBigGlyph(unsigned int cp) {
+    auto it = aprintBigCache.find(cp);
     if (it != aprintBigCache.end())
         return it->second;
 
-    // 统一按 2x2=4 个连续 tile 分配：汉字占满 16x16，ASCII 放大到 8x16
-    // 只占左列 2 个 tile，水平步进 1 tile（8px），避免英文间距过宽。
+    // 汉字 2x2=4 个连续 tile（占满 16x16）；ASCII 放大到 8x16 只占
+    // 竖直 2 个 tile，水平步进 1 tile（8px），避免英文间距过宽。
     const bool ascii = (cp >= 32 && cp < 128);
     const int base = textAllocateTile();
-    textAllocateTile();
-    textAllocateTile();
-    textAllocateTile();
+    const int tiles = ascii ? 2 : 4;
+    for (int i = 1; i < tiles; i++)
+        textAllocateTile();
+    for (int i = 0; i < tiles; i++)
+        bigGlyphTiles.insert(base + i);
 
     auto put = [&](int px, int py, int color) {
         if (!color) return;
-        const int t = base + (py >> 3) * 2 + (px >> 3);
+        const int t = base + (py >> 3) * (ascii ? 1 : 2) + (px >> 3);
         setTilesetPixel(2, t, px & 7, py & 7, color);
     };
 
@@ -415,7 +429,7 @@ static int allocBigGlyph(unsigned int cp, int pal) {
             }
         }
     }
-    aprintBigCache[key] = base;
+    aprintBigCache[cp] = base;
     return base;
 }
 
@@ -430,11 +444,11 @@ void aprintBig(std::string str, int x, int y, int palette) {
         if (u.codepoint == ' ') {
             cursor += 1;
         } else {
-            int base = allocBigGlyph(u.codepoint, pal);
+            int base = allocBigGlyph(u.codepoint);
             const bool ascii = (u.codepoint >= 32 && u.codepoint < 128);
             setTile(29, x + cursor, y, tileBuild(base, false, false, pal));
             setTile(29, x + cursor, y + 1,
-                    tileBuild(base + 2, false, false, pal));
+                    tileBuild(base + (ascii ? 1 : 2), false, false, pal));
             if (!ascii) {
                 setTile(29, x + cursor + 1, y,
                         tileBuild(base + 1, false, false, pal));
@@ -704,18 +718,21 @@ IWRAM_CODE void aprints(std::string str, int x, int y, int colorIndex) {
                 }
             }
             w += CN_FONT_SIZE;
-        } else if (u.codepoint < 128) {
-            u16 character = font3x5[u.codepoint - 32];
-            int drop = character & 1;
-            int counter = 0;
-            for (int j = 0; j < 5; j++) {
-                for (int k = 0; k < 3; k++) {
-                    if ((character >> (15 - counter)) & 1) {
-                        const int gx = x + w + k, gy = y + j + drop;
-                        const int tileIdx = textArea->tileId + (gy / 8) * rowSize + (gx / 8);
-                        setTilesetPixel(2, tileIdx, gx % 8, gy % 8, colorIndex);
-                    }
-                    counter++;
+        } else if (u.codepoint < 128 && u.codepoint >= 33) {
+            // 与 8px 中文完全同源的 ASCII 点阵（4bpp 低半字节在前）：
+            // 同 8px 字高、同 ink=4 主笔画、同 idx3 深灰投影，
+            // 消除 3x5 小字与中文的基线错位和「数字没有阴影」。
+            const int ch = u.codepoint - 32;
+            TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
+            for (int j = 0; j < 8; j++) {
+                const int row = src->data[j];
+                if (!row) continue;
+                for (int k = 0; k < 8; k++) {
+                    const int color = (row >> (4 * k)) & 0xf;
+                    if (!color) continue;
+                    const int gx = x + w + k, gy = y + j;
+                    const int tileIdx = textArea->tileId + (gy / 8) * rowSize + (gx / 8);
+                    setTilesetPixel(2, tileIdx, gx % 8, gy % 8, color);
                 }
             }
             w += 4;
