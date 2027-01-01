@@ -120,6 +120,12 @@ def install_to_src(src):
                     os.path.join(data_dir, "font1tiles.bin"))
     print("覆盖: data/font1tiles.bin (同源 ASCII，低半字节在前)")
 
+    # 2c. 上下箭头精灵（sprite41tiles.bin 2 tiles）改为与字库一致的右下 1px 投影，
+    #     与左右 <> 字符阴影方向统一
+    shutil.copyfile(os.path.join(HERE, "sprite41tiles_cn.bin"),
+                    os.path.join(data_dir, "sprite41tiles.bin"))
+    print("覆盖: data/sprite41tiles.bin (上下箭头右下 1px 投影)")
+
     # 3. 在 data/meson.build 的 binary_files 列表中注册两个字库
     dmb = os.path.join(data_dir, "meson.build")
     txt = open(dmb, encoding="utf-8").read()
@@ -186,6 +192,8 @@ def install_to_src(src):
     patch_hide_main_quit(src)
     # 29. 皮肤/颜色编辑器帮助与提示文案汉化
     patch_editors_help(src)
+    # 30. 上下箭头与左右 <> 阴影统一为右下 1px
+    patch_arrow_shadows(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -2383,6 +2391,60 @@ def patch_editors_help(src):
     aprints(s, 30 * 8 - 4 - sw - offset, 10, 2);
 """,
                  "screenColorEditor.cpp: 底部提示汉化")
+
+
+def patch_arrow_shadows(src):
+    """上下箭头改用独立的向下/向上两套图块（均带右下 1px 投影），
+    不再靠硬件垂直翻转把右下阴影翻成右上，与左右 <> 字符阴影统一。
+    """
+    sc = os.path.join(src, "source", "scene.cpp")
+    sg = os.path.join(src, "source", "screenGraphics.cpp")
+
+    old = """    loadSpriteTiles(1, sprite41tiles_bin, 2, 1);
+    for (int i = 0; i < 2; i++) {
+        arrowSprites[i] = &obj_buffer[3 + i];
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 1, 14, 0);
+
+        if (i)
+            sprite_enable_flip(arrowSprites[1], false, true);
+
+        sprite_hide(arrowSprites[i]);
+    }
+"""
+    new = """    loadSpriteTiles(1, sprite41tiles_bin, 4, 1);
+    for (int i = 0; i < 2; i++) {
+        arrowSprites[i] = &obj_buffer[3 + i];
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 1 + i * 2, 14, 0);
+        sprite_hide(arrowSprites[i]);
+    }
+"""
+    sc_txt = open(sc, encoding="utf-8").read()
+    cnt = sc_txt.count(old)
+    if cnt != 2:
+        raise RuntimeError("scene.cpp 箭头初始化期望 2 处，实际 %d 处" % cnt)
+    open(sc, "w", encoding="utf-8").write(sc_txt.replace(old, new))
+    print("打补丁: scene.cpp: 上下箭头独立图块右下阴影 (2 处)")
+
+    replace_once(sg,
+"""    loadSpriteTiles(910, sprite41tiles_bin, 2, 1);
+    for (int i = 0; i < 2; i++) {
+        arrowSprites[i] = &obj_buffer[21 + i];
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 910, 14, 0);
+
+        if (i)
+            sprite_enable_flip(arrowSprites[1], false, true);
+
+        sprite_hide(arrowSprites[i]);
+    }
+""",
+"""    loadSpriteTiles(910, sprite41tiles_bin, 4, 1);
+    for (int i = 0; i < 2; i++) {
+        arrowSprites[i] = &obj_buffer[21 + i];
+        sprite_set_attr(arrowSprites[i], ShapeWide, 0, 910 + i * 2, 14, 0);
+        sprite_hide(arrowSprites[i]);
+    }
+""",
+                 "screenGraphics.cpp: 上下箭头独立图块右下阴影")
 
 
 def main():
