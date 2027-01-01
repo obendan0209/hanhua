@@ -147,6 +147,19 @@ static std::string cn_translate(const std::string& str) {
     std::string r = cn_core(str);
     if (r != str) return r;
 
+    // 按键提示是运行时拼接的（"Press L"/"Press -"/"Hold ZL" 等），
+    // 无法逐句查表；先汉化固定前缀再递归翻译剩余按键名。
+    if (str.size() > 6 && str.compare(0, 6, "Press ") == 0) {
+        std::string prefix = cn_core("Press ");
+        if (prefix != "Press ")
+            return prefix + cn_translate(str.substr(6));
+    }
+    if (str.size() > 5 && str.compare(0, 5, "Hold ") == 0) {
+        std::string prefix = cn_core("Hold ");
+        if (prefix != "Hold ")
+            return prefix + cn_translate(str.substr(5));
+    }
+
     size_t b = 0, e = str.size();
     std::string pre, post;
     while (b < e && (str[b] == '<' || str[b] == '[' || str[b] == ' ')) {
@@ -345,6 +358,9 @@ static int allocBigGlyph(unsigned int cp, int pal) {
     if (it != aprintBigCache.end())
         return it->second;
 
+    // 统一按 2x2=4 个连续 tile 分配：汉字占满 16x16，ASCII 放大到 8x16
+    // 只占左列 2 个 tile，水平步进 1 tile（8px），避免英文间距过宽。
+    const bool ascii = (cp >= 32 && cp < 128);
     const int base = textAllocateTile();
     textAllocateTile();
     textAllocateTile();
@@ -362,7 +378,7 @@ static int allocBigGlyph(unsigned int cp, int pal) {
         for (int py = 0; py < CN_BIG_FONT_SIZE; py++)
             for (int px = 0; px < CN_BIG_FONT_SIZE; px++)
                 put(px, py, cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE));
-    } else if (cp >= 32 && cp < 128) {
+    } else if (ascii) {
         const int ch = cp - 32;
         TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
         for (int py = 0; py < fontHeight; py++) {
@@ -371,6 +387,7 @@ static int allocBigGlyph(unsigned int cp, int pal) {
             for (int px = 0; px < 8; px++) {
                 int color = (row >> (4 * px)) & 0xf;
                 if (!color) continue;
+                // 4px 同源 ASCII 放大 2 倍到 8x16，与 16px 汉字等高
                 put(px * 2, py * 2, color);
                 put(px * 2 + 1, py * 2, color);
                 put(px * 2, py * 2 + 1, color);
@@ -382,7 +399,8 @@ static int allocBigGlyph(unsigned int cp, int pal) {
     return base;
 }
 
-// 16px 大字 tilemap 绘制（x/y 为 8x8 tile 坐标，每字符宽 2 tiles、高 2 tiles）
+// 16px 大字 tilemap 绘制（x/y 为 8x8 tile 坐标）
+// 汉字占 2x2 tiles；ASCII 放大后占 1x1 tile，垂直居中，避免英文间距过宽
 void aprintBig(std::string str, int x, int y, int palette) {
     str = cn_translate(str);
     const int pal = 15 - palette;
@@ -393,11 +411,19 @@ void aprintBig(std::string str, int x, int y, int palette) {
             cursor += 1;
         } else {
             int base = allocBigGlyph(u.codepoint, pal);
-            setTile(29, x + cursor, y,     tileBuild(base,     false, false, pal));
-            setTile(29, x + cursor + 1, y, tileBuild(base + 1, false, false, pal));
-            setTile(29, x + cursor, y + 1, tileBuild(base + 2, false, false, pal));
-            setTile(29, x + cursor + 1, y + 1, tileBuild(base + 3, false, false, pal));
-            cursor += 2;
+            const bool ascii = (u.codepoint >= 32 && u.codepoint < 128);
+            setTile(29, x + cursor, y, tileBuild(base, false, false, pal));
+            setTile(29, x + cursor, y + 1,
+                    tileBuild(base + 2, false, false, pal));
+            if (!ascii) {
+                setTile(29, x + cursor + 1, y,
+                        tileBuild(base + 1, false, false, pal));
+                setTile(29, x + cursor + 1, y + 1,
+                        tileBuild(base + 3, false, false, pal));
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
         }
         i += u.byteLen;
     }
