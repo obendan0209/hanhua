@@ -2080,7 +2080,7 @@ def patch_graphics_arrow(src):
                     "    int wordIndex = MAX_WORD_SPRITES - pathCount - 1;\n",
                     "    int width = getVariableWidthBig(p) >> 3;\n"
                     "    pathCount = (width) / 12 + 1;\n"
-                    "    if (pathCount > 10) pathCount = 10;\n"
+                    "    if (pathCount > 9) pathCount = 9;\n"
                     "\n"
                     "    // wordSprites[0..9] 位于 256..495 连续 tile 区，10..11 被挪到\n"
                     "    // 800..847；路径若跨到 10 会读到残留 tile，出现「画面」重复。\n"
