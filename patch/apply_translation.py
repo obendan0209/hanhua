@@ -2393,9 +2393,27 @@ def patch_arrow_shadows(src):
     """实机上下箭头出现反向与贴图错误，直接删除（隐藏）所有上下箭头精灵，
     只保留左右 <> 光标；同时恢复原版 sprite41tiles.bin 与 tile 占用，避免残留。
     """
+    import re
     sc = os.path.join(src, "source", "scene.cpp")
     sg = os.path.join(src, "source", "screenGraphics.cpp")
     sp = os.path.join(src, "source", "screenPlayOptions.cpp")
+
+    def hide_arrows(path, expected):
+        txt = open(path, encoding="utf-8").read()
+        lines = txt.splitlines(True)
+        n = 0
+        for idx, line in enumerate(lines):
+            if "sprite_unhide(arrowSprites[" in line:
+                n += 1
+                lines[idx] = line.replace("sprite_unhide(arrowSprites[",
+                                          "sprite_hide(arrowSprites[")
+                lines[idx] = re.sub(r",\s*0\s*\);", ");", lines[idx])
+        if n != expected:
+            raise RuntimeError("%s 箭头显示期望 %d 处，实际 %d 处" %
+                               (os.path.basename(path), expected, n))
+        open(path, "w", encoding="utf-8").write("".join(lines))
+        print("打补丁: %s: 删除上下箭头 (隐藏 %d 处)" %
+              (os.path.basename(path), n))
 
     old_sc = """    loadSpriteTiles(1, sprite41tiles_bin, 2, 1);
     for (int i = 0; i < 2; i++) {
@@ -2421,12 +2439,8 @@ def patch_arrow_shadows(src):
     if cnt != 2:
         raise RuntimeError("scene.cpp 箭头初始化期望 2 处，实际 %d 处" % cnt)
     sc_txt = sc_txt.replace(old_sc, new_sc)
-    n = sc_txt.count("sprite_unhide(arrowSprites[")
-    if n != 4:
-        raise RuntimeError("scene.cpp 箭头显示期望 4 处，实际 %d 处" % n)
-    sc_txt = sc_txt.replace("sprite_unhide(arrowSprites[", "sprite_hide(arrowSprites[")
     open(sc, "w", encoding="utf-8").write(sc_txt)
-    print("打补丁: scene.cpp: 删除上下箭头 (隐藏 4 处)")
+    hide_arrows(sc, 4)
 
     sg_txt = open(sg, encoding="utf-8").read()
     old_sg = """    loadSpriteTiles(910, sprite41tiles_bin, 2, 1);
@@ -2451,20 +2465,9 @@ def patch_arrow_shadows(src):
     if sg_txt.count(old_sg) != 1:
         raise RuntimeError("screenGraphics.cpp 箭头初始化未找到")
     sg_txt = sg_txt.replace(old_sg, new_sg)
-    n = sg_txt.count("sprite_unhide(arrowSprites[")
-    if n != 2:
-        raise RuntimeError("screenGraphics.cpp 箭头显示期望 2 处，实际 %d 处" % n)
-    sg_txt = sg_txt.replace("sprite_unhide(arrowSprites[", "sprite_hide(arrowSprites[")
     open(sg, "w", encoding="utf-8").write(sg_txt)
-    print("打补丁: screenGraphics.cpp: 删除上下箭头 (隐藏 2 处)")
-
-    sp_txt = open(sp, encoding="utf-8").read()
-    n = sp_txt.count("sprite_unhide(arrowSprites[")
-    if n != 2:
-        raise RuntimeError("screenPlayOptions.cpp 箭头显示期望 2 处，实际 %d 处" % n)
-    sp_txt = sp_txt.replace("sprite_unhide(arrowSprites[", "sprite_hide(arrowSprites[")
-    open(sp, "w", encoding="utf-8").write(sp_txt)
-    print("打补丁: screenPlayOptions.cpp: 删除上下箭头 (隐藏 2 处)")
+    hide_arrows(sg, 2)
+    hide_arrows(sp, 2)
 
 
 def main():
