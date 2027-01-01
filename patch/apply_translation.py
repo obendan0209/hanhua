@@ -1219,9 +1219,10 @@ def patch_mode_text_big(src):
     new_body = body.replace(
         "    const int width = (savefile->settings.aspectRatio == 0) ? 240 : 227;\n",
         helper, 1)
+    # aprintBig 的 y 是 8px tile 行，16px 字高对应 2 行（16px 行距）
     new_body, n = re.subn(
         r"naprintColor\(([^,]+), width - 4 - getVariableWidth\(\1\),\s*counter \* 8,\s*14\)",
-        r"bigRightMode(\1, counter * 16)", new_body)
+        r"bigRightMode(\1, counter * 2)", new_body)
     if n != 7:
         raise RuntimeError("showModeText naprintColor 期望 7 处，实际 %d 处" % n)
 
