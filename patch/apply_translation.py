@@ -146,8 +146,28 @@ def install_to_src(src):
     patch_play_options(src)
     # 9. 选中光标统一为 <>（原版开关类用 [ ]，与 < > 混用显乱）
     patch_cursor_symbols(src)
+    # 10. 开始游戏模式列表：把「电脑对战」移到第一项
+    patch_game_options_order(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
+
+
+def patch_game_options_order(src):
+    """把「CPU Battle」（电脑对战）移到开始游戏模式列表的第一项。
+    仅调整 gameOptions 展示顺序，不涉及任何内部 key 匹配（均按字符串值判断）。
+    """
+    st = os.path.join(src, "source", "screenTitle.cpp")
+    replace_once(st,
+                 "const std::list<std::string> gameOptions = {\n"
+                 "    \"Marathon\",     \"Sprint\",  \"Dig\",    \"Ultra\", \"Blitz\", \"Combo\",",
+                 "const std::list<std::string> gameOptions = {\n"
+                 "    \"CPU Battle\",\n"
+                 "    \"Marathon\",     \"Sprint\",  \"Dig\",    \"Ultra\", \"Blitz\", \"Combo\",",
+                 "screenTitle.cpp: gameOptions CPU Battle 置顶")
+    replace_once(st,
+                 "    \"CPU Battle\",   \"Training\"};",
+                 "    \"Training\"};",
+                 "screenTitle.cpp: gameOptions 移除原 CPU Battle 位置")
 
 
 def patch_cursor_symbols(src):
@@ -431,27 +451,30 @@ def patch_scroll_translate(src):
 
 def patch_graphics_scene(src):
     """设置-画面 GraphicsScene（screenGraphics.cpp，独立于 OptionListScene）
-    升为 16x16 大字。该场景含实时方块预览，占用 sprite tile 512..575，
-    箭头 sprite 占用 910..911，故文字 tile 区间需重排避开这两处：
-      - wordSprites[0..9] tall（24 tiles/个）：256 + i*24 = 256..495（<512 预览）
-      - wordSprites[10..11] tall（path 标题可能用到）：912 + (i-10)*24 = 912..959（>911 箭头）
-      - labels[0..6] tall big（40 tiles/个）：576 + i*40 = 576..855
-      - scrollingText[0..2] 8px（12 tiles/个）：864 + i*12 = 864..899（<910 箭头）
-    滚动说明 clear 用固定 44 tiles（864..907），不触碰 910 箭头；行距保持原版 16px。
+    升为 16x16 大字。该场景有三段 sprite tile 必须避开（否则背景/预览/箭头错位）：
+      - 512..575：实时方块预览（loadSpriteTiles(512, sprite6tiles_bin, ...)）
+      - 910..911：上下箭头（loadSpriteTiles(910, sprite41tiles_bin, 2, 1)）
+      - 912..980：drawFrameBackgrounds() 的 hold/queue 背景阴影块（512+400=912 起）
+    重排后的无冲突布局：
+      - wordSprites[0..9] tall（24 tiles/个）：256 + i*24 = 256..495
+      - wordSprites[10..11] tall（路径标题可能用到）：800 + (i-10)*24 = 800..847
+      - labels[0..6] tall（big=false，3 sprite=24 tiles/个）：624 + i*24 = 624..791
+      - scrollingText[0..2] 8px（12 tiles/个）：576 + i*12 = 576..611
+    滚动说明 clear 用固定 36 tiles（576..611），不触碰 624 起的 labels；行距保持原版 16px。
     """
     sg = os.path.join(src, "source", "screenGraphics.cpp")
 
-    # --- init：wordSprites 全部升 tall，分两段避开 512..575 预览 ---
+    # --- init：wordSprites 全部升 tall，避开 512..575 预览与 912..980 背景阴影块 ---
     replace_in_func(sg, "void GraphicsScene::init() {",
                     "    for (int i = 0; i < MAX_WORD_SPRITES; i++)\n"
                     "        wordSprites[i] = new WordSprite(i, 32 + i * 3, 256 + i * 12);",
                     "    for (int i = 0; i < MAX_WORD_SPRITES; i++) {\n"
-                    "        int start = (i < 10) ? (256 + i * 24) : (912 + (i - 10) * 24);\n"
+                    "        int start = (i < 10) ? (256 + i * 24) : (800 + (i - 10) * 24);\n"
                     "        wordSprites[i] = new WordSprite(i, 32 + i * 3, start);\n"
                     "        wordSprites[i]->setTall(true);\n"
                     "    }",
                     "screenGraphics.cpp: GraphicsScene wordSprites tall")
-    # labels：576 + i*40（576..855），tall
+    # labels：big=false（3 sprite=24 tiles）+ tall，624 + i*24（624..791，避开 800 与 576）
     replace_in_func(sg, "void GraphicsScene::init() {",
                     "    for (int i = 0; i < 7; i++)\n"
                     "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
@@ -460,19 +483,19 @@ def patch_graphics_scene(src):
                     "    for (int i = 0; i < 7; i++) {\n"
                     "        labels[i] = new WordSprite(MAX_WORD_SPRITES + i,\n"
                     "                                   32 + 3 * MAX_WORD_SPRITES + i * 5,\n"
-                    "                                   576 + i * 40, true);\n"
+                    "                                   624 + i * 24, false);\n"
                     "        labels[i]->setTall(true);\n"
                     "    }",
                     "screenGraphics.cpp: GraphicsScene labels tall")
-    # scrollingText：864 + i*12（864..899，避开 910 箭头）
+    # scrollingText：576 + i*12（576..611，避开 624 labels）
     replace_in_func(sg, "void GraphicsScene::init() {",
                     "        scrollingText[i] = new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3,\n"
                     "                                          672 + 64 + i * 12);",
                     "        scrollingText[i] = new WordSprite(MAX_WORD_SPRITES + 7 + i, 23 + i * 3,\n"
-                    "                                          864 + i * 12);",
+                    "                                          576 + i * 12);",
                     "screenGraphics.cpp: GraphicsScene scrollingText tile")
 
-    # --- draw：选项值宽度大字、光标 y、滚动清 tile 起点（固定 44，不碰箭头）---
+    # --- draw：选项值宽度大字、光标 y、滚动清 tile 起点（固定 36，不碰 624 labels）---
     replace_in_func(sg, "void GraphicsScene::draw() {",
                     "            int x = (endX) * 8 - getVariableWidth(opt);",
                     "            int x = (endX) * 8 - getVariableWidthBig(opt);",
@@ -483,25 +506,21 @@ def patch_graphics_scene(src):
                     "screenGraphics.cpp: GraphicsScene cursor y")
     replace_in_func(sg, "void GraphicsScene::draw() {",
                     "        clearSpriteTiles(672 + 64, 144, 1);",
-                    "        clearSpriteTiles(864, 44, 1);",
+                    "        clearSpriteTiles(576, 36, 1);",
                     "screenGraphics.cpp: GraphicsScene draw clear")
 
-    # --- update：滚动说明清 tile 起点（固定 44，不碰 910 箭头）---
+    # --- update：滚动说明清 tile 起点（固定 36，不碰 624 labels）---
     replace_in_func(sg, "void GraphicsScene::update() {",
                     "            clearSpriteTiles(672 + 64, scrollTextLength / 8 + 1, 1);",
-                    "            clearSpriteTiles(864, 44, 1);",
+                    "            clearSpriteTiles(576, 36, 1);",
                     "screenGraphics.cpp: GraphicsScene update clear")
 
-    # --- deinit：清理范围 256..511 与 576..907（避开 512..575 预览与 910 箭头）---
+    # --- deinit：一次清理 576..847（scrollingText + labels + wordSprites[10..11]）---
     replace_in_func(sg, "void GraphicsScene::deinit() {",
+                    "    for (int i = 0; i < 7; i++)\n"
                     "        clearSpriteTiles(512 + 64 + i * 20, 20, 1);",
-                    "        clearSpriteTiles(576 + i * 40, 40, 1);",
+                    "    clearSpriteTiles(576, 272, 1);",
                     "screenGraphics.cpp: GraphicsScene deinit labels clear")
-    replace_in_func(sg, "void GraphicsScene::deinit() {",
-                    "    clearSpriteTiles(256, 256, 1);",
-                    "    clearSpriteTiles(256, 256, 1);\n"
-                    "    clearSpriteTiles(864, 44, 1);",
-                    "screenGraphics.cpp: GraphicsScene deinit scroll clear")
 
     # 路径标题宽度按大字算（init 中 p 显示用 wordSprites，已 tall）
     replace_in_func(sg, "void GraphicsScene::init() {",
