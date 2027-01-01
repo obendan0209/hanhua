@@ -178,6 +178,12 @@ def install_to_src(src):
     patch_pause_hints_and_nowplaying(src)
     # 25. Switch 左摇杆映射为方向键（菜单与游戏内均可用）
     patch_joystick(src)
+    # 26. 皮肤/颜色编辑器槽位选择界面 16px 汉化与光标对齐
+    patch_editors_big(src)
+    # 27. 设置-画面上箭头避开 16px 路径标题
+    patch_graphics_arrow(src)
+    # 28. 隐藏主菜单「退出游戏」（Switch quit() 会出错）
+    patch_hide_main_quit(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -1897,9 +1903,212 @@ def patch_pause_hints_and_nowplaying(src):
                  "menus.cpp: 正在播放合并单行下移")
 
 
+def patch_editors_big(src):
+    """皮肤编辑器 / 颜色编辑器的槽位选择界面：标题、C1..C5、BACK 全部升
+    16px 大字并汉化，光标按 16px 文字中心重新对齐（y + 4）。
+    另把颜色编辑器的「重置为调色板 / 取消」提示升 16px 并汉化。
+    """
+    se = os.path.join(src, "source", "screenSkinEditor.cpp")
+    ce = os.path.join(src, "source", "screenColorEditor.cpp")
+    th = os.path.join(src, "include", "text.h")
+
+    replace_once(th,
+                 "extern int getVariableWidthBig(std::string str);\n",
+                 "extern int getVariableWidthBig(std::string str);\n"
+                 "extern int aprintBigTileWidth(std::string str);\n",
+                 "text.h: aprintBigTileWidth")
+
+    title_big = """    {
+        std::string title = "选择要编辑的槽位：";
+        int w = aprintBigTileWidth(title);
+        aprintBig(title, 15 - w / 2, 3, 0);
+    }"""
+
+    # --- 皮肤编辑器 selector() ---
+    replace_once(se,
+                 '    naprint("Select a slot to edit:", 5 * 8, 6 * 8);\n',
+                 title_big + "\n",
+                 "screenSkinEditor.cpp: 标题 16px 汉化")
+    replace_once(se,
+"""        aprintColor(" C1   C2   C3   C4   C5 ", 3, slotHeight, 1);
+
+        if (selection == 0) {
+            aprint("C" + std::to_string(skinIndex + 1), 4 + skinIndex * 5,
+                   slotHeight);
+        }
+
+        aprintColor(" BACK ", 12, 16, (selection != options - 1));
+""",
+"""        aprintBig(" C1   C2   C3   C4   C5 ", 3, slotHeight - 2, 1);
+
+        if (selection == 0) {
+            aprintBig("C" + std::to_string(skinIndex + 1),
+                      4 + skinIndex * 5, slotHeight - 2, 0);
+        }
+
+        aprintBig(" 返回 ", 12, 15, (selection != options - 1));
+""",
+                 "screenSkinEditor.cpp: 槽位与返回 16px 汉化")
+    replace_once(se,
+"""        if (selection == 0) {
+            y = slotHeight * 8;
+            startX = ((3 + skinIndex * 5) + 2) * 8;
+            len = 13;
+        } else if (selection == options - 1) {
+            y = 16 * 8;
+            startX = (15) * 8;
+            len = 4 * 8;
+        }
+""",
+"""        if (selection == 0) {
+            y = (slotHeight - 2) * 8;
+            startX = ((3 + skinIndex * 5) + 2) * 8;
+            len = 13;
+        } else if (selection == options - 1) {
+            y = 15 * 8;
+            startX = (15) * 8;
+            len = 4 * 8;
+        }
+""",
+                 "screenSkinEditor.cpp: 光标行对齐 16px")
+    replace_once(se,
+                 "            sprite_set_pos(cursorSprites[i], x, y - 5);\n",
+                 "            sprite_set_pos(cursorSprites[i], x, y + 4);\n",
+                 "screenSkinEditor.cpp: 光标垂直居中")
+
+    # --- 颜色编辑器 ColorSelectorScene ---
+    replace_once(ce,
+                 '    naprint("Select a slot to edit:", 5 * 8, 6 * 8);\n',
+                 title_big + "\n",
+                 "screenColorEditor.cpp: 标题 16px 汉化")
+    replace_once(ce,
+"""    aprintColor(" C1      C2      C3 ", startX, slotHeight, 1);
+    aprintColor(" BACK ", 12, 16, (selection != options - 1));
+
+    if (selection == 0) {
+        // highlight selected slot
+        aprint("C" + std::to_string(paletteIndex + 1),
+               (startX + 1) + paletteIndex * spacing, slotHeight);
+
+        y = slotHeight * 8;
+        startX = ((startX + paletteIndex * spacing) + 2) * 8;
+        len = 13;
+    } else if (selection == options - 1) {
+        y = 16 * 8;
+        startX = (15) * 8;
+        len = 4 * 8;
+    }
+""",
+"""    aprintBig(" C1      C2      C3 ", startX, slotHeight - 2, 1);
+    aprintBig(" 返回 ", 12, 15, (selection != options - 1));
+
+    if (selection == 0) {
+        // highlight selected slot
+        aprintBig("C" + std::to_string(paletteIndex + 1),
+                  (startX + 1) + paletteIndex * spacing, slotHeight - 2, 0);
+
+        y = (slotHeight - 2) * 8;
+        startX = ((startX + paletteIndex * spacing) + 2) * 8;
+        len = 13;
+    } else if (selection == options - 1) {
+        y = 15 * 8;
+        startX = (15) * 8;
+        len = 4 * 8;
+    }
+""",
+                 "screenColorEditor.cpp: 槽位与返回 16px 汉化")
+    replace_once(ce,
+                 "        sprite_set_pos(cursorSprites[i], x, y - 5);\n",
+                 "        sprite_set_pos(cursorSprites[i], x, y + 4);\n",
+                 "screenColorEditor.cpp: 光标垂直居中")
+
+    # --- 颜色编辑器「重置为调色板」提示 ---
+    replace_in_func(ce, "void ColorEditorScene::drawText() {",
+"""        std::string resetText = "Reset to Palette: ";
+
+        naprint(resetText, (240 - getVariableWidth(resetText)) / 2, 112);
+
+        std::string cancel = "CANCEL";
+
+        naprintColor(cancel, (240 - getVariableWidth(cancel)) / 2, 144,
+                     14 + (selection == 1));
+
+        std::string paletteText = std::to_string(resetIndex + 1);
+        const int width = getVariableWidth(paletteText);
+
+        if (selection == 0 && resetIndex > 0)
+            paletteText = "<" + paletteText;
+
+        if (selection == 0 && resetIndex < MAX_COLORS - 1)
+            paletteText += ">";
+
+        naprintColor(paletteText,
+                     (240 - width) / 2 - getVariableWidth("<") *
+                                             (selection == 0 && resetIndex > 0),
+                     128, 15 - (selection == 1));
+""",
+"""        std::string resetText = "重置为调色板：";
+        aprintBig(resetText, 15 - aprintBigTileWidth(resetText) / 2, 10, 0);
+
+        std::string paletteText = std::to_string(resetIndex + 1);
+        if (selection == 0 && resetIndex > 0)
+            paletteText = "<" + paletteText;
+        if (selection == 0 && resetIndex < MAX_COLORS - 1)
+            paletteText += ">";
+        aprintBig(paletteText, 15 - aprintBigTileWidth(paletteText) / 2, 13, 0);
+
+        std::string cancel = "取消";
+        aprintBig(cancel, 15 - aprintBigTileWidth(cancel) / 2, 17,
+                  (selection == 1) ? 0 : 1);
+""",
+                 "screenColorEditor.cpp: 重置提示 16px 汉化")
+
+
+def patch_graphics_arrow(src):
+    """16px 路径标题占 y=4..20，原版上箭头 y=startY-11=13 会压住「画面」等标题，
+    将上箭头下移到 y=startY-2=22（与标题留 2px 净空）。
+    """
+    sg = os.path.join(src, "source", "screenGraphics.cpp")
+    replace_in_func(sg, "void GraphicsScene::draw() {",
+                    "        sprite_set_pos(arrowSprites[0], 240 / 2 - 8, startY - 11);",
+                    "        sprite_set_pos(arrowSprites[0], 240 / 2 - 8, startY - 2);",
+                    "screenGraphics.cpp: 上箭头避开 16px 路径标题")
+    replace_in_func(sg, "void GraphicsScene::init() {",
+                    "    int width = getVariableWidthBig(p) >> 3;\n"
+                    "    pathCount = (width) / 12 + 1;\n"
+                    "\n"
+                    "    int wordIndex = MAX_WORD_SPRITES - pathCount - 1;\n",
+                    "    int width = getVariableWidthBig(p) >> 3;\n"
+                    "    pathCount = (width) / 12 + 1;\n"
+                    "    if (pathCount > 10) pathCount = 10;\n"
+                    "\n"
+                    "    // wordSprites[0..9] 位于 256..495 连续 tile 区，10..11 被挪到\n"
+                    "    // 800..847；路径若跨到 10 会读到残留 tile，出现「画面」重复。\n"
+                    "    int wordIndex = 10 - pathCount - 1;\n",
+                    "screenGraphics.cpp: 路径标题限制在连续 tile 区")
+
+
+def patch_hide_main_quit(src):
+    """Switch 平台 quit() 会导致退出出错，从主菜单选项列表移除 Quit，
+    其余菜单（如暂停菜单）不受影响。
+    """
+    sh = os.path.join(src, "include", "scene.hpp")
+    replace_once(sh,
+"""#if !(defined(GBA) || defined(WEB))
+
+        result.push_back("Quit");
+
+#endif
+""",
+"""        // Switch 平台 quit() 会触发系统错误，隐藏主菜单「退出游戏」选项
+""",
+                 "scene.hpp: 隐藏主菜单退出游戏")
+
+
 def patch_joystick(src):
     """Switch 平台：把左摇杆映射为方向键，与实体方向键共用同一套
-    DAS/ARR（游戏内）与 key_hit（菜单）。带死区，不改变任何按键绑定。
+    DAS/ARR（游戏内）与 key_hit（菜单）。带进出滞回、主轴优先与短去抖，
+    避免轻碰摇杆就误跳菜单项。
     """
     sw = os.path.join(src, "source", "liba_switch.cpp")
 
@@ -1934,24 +2143,57 @@ SDL_Joystick* joystick = nullptr;  // 左摇杆 -> 方向键映射
 
     currentKeys = currentlyPressed;
 
-    // 左摇杆映射为方向键：菜单里 key_hit 只在推杆的瞬间触发一次，
-    // 游戏内 key_is_down 持续为真，由游戏自身的 DAS/ARR 负责连移。
+    // 左摇杆映射为方向键：进入方向需超过 21000，退出方向需低于 12000（滞回），
+    // 并持续 120ms 才注入，避免轻碰摇杆就误跳菜单；主轴优先防止斜推双向触发。
     if (joystick != nullptr) {
-        const int deadZone = 12000;  // SDL 摇杆范围 -32768..32767
+        static const int enterZone = 21000;  // SDL 摇杆范围 -32768..32767
+        static const int exitZone = 12000;
+        static int latchedDir = 0;           // 0=无, 1=上, 2=下, 3=左, 4=右
+        static Uint32 dirStartMs = 0;
+
         const int ax = SDL_JoystickGetAxis(joystick, 0);
         const int ay = SDL_JoystickGetAxis(joystick, 1);
-        if (ax < -deadZone)
-            currentKeys.insert(KEY_LEFT);
-        else if (ax > deadZone)
-            currentKeys.insert(KEY_RIGHT);
-        if (ay < -deadZone)
-            currentKeys.insert(KEY_UP);
-        else if (ay > deadZone)
-            currentKeys.insert(KEY_DOWN);
+        const int absX = (ax < 0) ? -ax : ax;
+        const int absY = (ay < 0) ? -ay : ay;
+
+        int wantDir = 0;
+        if (latchedDir == 0) {
+            if (absX >= enterZone && absX * 3 >= absY * 2)
+                wantDir = (ax > 0) ? 4 : 3;
+            else if (absY >= enterZone && absY * 3 >= absX * 2)
+                wantDir = (ay > 0) ? 2 : 1;
+        } else {
+            const int activeAxis = (latchedDir <= 2) ? absY : absX;
+            const int activeVal = (latchedDir <= 2) ? ay : ax;
+            bool stillSame = (activeAxis >= exitZone) &&
+                ((latchedDir == 1 && activeVal < 0) ||
+                 (latchedDir == 2 && activeVal > 0) ||
+                 (latchedDir == 3 && activeVal < 0) ||
+                 (latchedDir == 4 && activeVal > 0));
+            if (stillSame) {
+                wantDir = latchedDir;
+            } else if (absX >= enterZone && absX * 3 >= absY * 2) {
+                wantDir = (ax > 0) ? 4 : 3;
+            } else if (absY >= enterZone && absY * 3 >= absX * 2) {
+                wantDir = (ay > 0) ? 2 : 1;
+            }
+        }
+
+        Uint32 now = SDL_GetTicks();
+        if (wantDir != latchedDir) {
+            latchedDir = wantDir;
+            dirStartMs = now;
+        }
+        if (latchedDir != 0 && (now - dirStartMs) >= 120) {
+            if (latchedDir == 1) currentKeys.insert(KEY_UP);
+            else if (latchedDir == 2) currentKeys.insert(KEY_DOWN);
+            else if (latchedDir == 3) currentKeys.insert(KEY_LEFT);
+            else if (latchedDir == 4) currentKeys.insert(KEY_RIGHT);
+        }
     }
 }
 """,
-                 "liba_switch.cpp: 左摇杆注入方向键")
+                 "liba_switch.cpp: 左摇杆滞回去抖注入方向键")
 
 
 def main():

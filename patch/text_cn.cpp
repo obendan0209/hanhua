@@ -151,6 +151,17 @@ static std::string cn_core(const std::string& s) {
         if (numeric) return "曲目 " + rest;
     }
 
+    // 动态分钟值："5MIN"/"10MIN"/"30MIN" -> "5分钟"/"10分钟"/"30分钟"
+    // （存档自动保存频率、自动睡眠延迟等均由此拼接）
+    if (s.size() > 3 && s.compare(s.size() - 3, 3, "MIN") == 0) {
+        std::string num = s.substr(0, s.size() - 3);
+        bool numeric = !num.empty();
+        for (char ch : num) {
+            if (ch < '0' || ch > '9') numeric = false;
+        }
+        if (numeric) return num + "分钟";
+    }
+
     size_t c = s.find(": ");
     if (c == std::string::npos) c = s.find(':');
     if (c != std::string::npos) {
@@ -415,17 +426,23 @@ static int allocBigGlyph(unsigned int cp) {
     } else if (ascii) {
         const int ch = cp - 32;
         TILE* src = (TILE*)&font1tiles_bin[(ch - 1) * 32];
+        const int start = fontWidths[ch][0];
+        const int end = fontWidths[ch][1];
+        const int span = end - start;
+        // 同源 8px ASCII 的有效笔画列拉伸填满 8x16（1x2 tile），
+        // 纵向 2 倍与 16px 汉字等高；不跨 tile 串位，避免 C1 等大字乱码。
         for (int py = 0; py < fontHeight; py++) {
             int row = src->data[py];
             if (!row) continue;
-            for (int px = 0; px < 8; px++) {
-                int color = (row >> (4 * px)) & 0xf;
+            for (int px = 0; px < span; px++) {
+                int color = (row >> (4 * (px + start))) & 0xf;
                 if (!color) continue;
-                // 4px 同源 ASCII 放大 2 倍到 8x16，与 16px 汉字等高
-                put(px * 2, py * 2, color);
-                put(px * 2 + 1, py * 2, color);
-                put(px * 2, py * 2 + 1, color);
-                put(px * 2 + 1, py * 2 + 1, color);
+                const int dx0 = (px * 8) / span;
+                const int dx1 = ((px + 1) * 8) / span;
+                for (int dx = dx0; dx < dx1; dx++) {
+                    put(dx, py * 2, color);
+                    put(dx, py * 2 + 1, color);
+                }
             }
         }
     }
@@ -498,6 +515,19 @@ int getVariableWidthBig(std::string str) {
         i += u.byteLen;
     }
     return widthCount;
+}
+
+// aprintBig 实际按 tile 步进的宽度（汉字 2 tile、ASCII/空格 1 tile），
+// 供 16px 大字精确居中使用，避免 getVariableWidthBig 对 ASCII 的 2 倍估算。
+int aprintBigTileWidth(std::string str) {
+    str = cn_translate(str);
+    int tiles = 0;
+    for (int i = 0; i < (int)str.size();) {
+        Utf8Char u = decodeUtf8(str, i);
+        tiles += isCjk(u.codepoint) ? 2 : 1;
+        i += u.byteLen;
+    }
+    return tiles;
 }
 
 void naprint(std::string str, int x, int y) { naprintColor(str, x, y, 15); }

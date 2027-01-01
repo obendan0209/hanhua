@@ -540,6 +540,9 @@
     "Room pass: ": "房间密码：",
     "Pick a unique room": "取一个独特的房间名",
     "to join/create": "以加入或创建",
-    "DONE": "完成"
+    "DONE": "完成",
+    "BACK": "返回",
+    "CANCEL": "取消",
+    "Reset to Palette: ": "重置为调色板："
   }
 }
