@@ -227,6 +227,8 @@ static int allocCjkTiles(unsigned int cp, int colorIndex) {
         &cn_font_bin[it->second * CN_FONT_BYTES_PER_GLYPH];
 
     const int base = textAllocateTile();  // 仅占 1 个 tile
+    // setTilesetPixel 是 OR 写入，必须先清零，避免上一场景残留像素造成花屏
+    clearTiles(2, base, 1);
 
     for (int j = 0; j < CN_FONT_SIZE; j++) {
         for (int k = 0; k < CN_FONT_SIZE; k++) {
@@ -448,6 +450,9 @@ static int allocBigGlyph(unsigned int cp) {
     const int tiles = ascii ? 2 : 4;
     for (int i = 1; i < tiles; i++)
         textAllocateTile();
+    // 关键：setTilesetPixel 为 OR 写入，若新 tile 未清零，会叠加旧场景残留像素
+    // 造成 C1/C2 等字形偶发花屏（重进场景后 clearText 清零才消失）
+    clearTiles(2, base, tiles);
     for (int i = 0; i < tiles; i++)
         bigGlyphTiles.insert(base + i);
 
@@ -569,6 +574,8 @@ void naprintColor(std::string str, int x, int y, int palette) {
     const int allocatePosition = allocateStart + allocatedTiles;
     const int toAllocate = tileW * tileH;
     allocatedTiles += toAllocate;
+    // 清零新分配的 tile：setTilesetPixel 为 OR 写入，残留会导致 C1/C2 花屏
+    clearTiles(2, allocatePosition, toAllocate);
 
     const int offsetx = x & 0x7;
     const int offsety = y & 0x7;
