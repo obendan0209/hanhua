@@ -669,7 +669,7 @@ IWRAM_CODE void naprintSpriteOffsetBig(std::string str, int tile, int col) {
             for (int py = 0; py < CN_BIG_FONT_SIZE; py++) {
                 for (int px = 0; px < CN_BIG_FONT_SIZE; px++) {
                     const int color = cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE);
-                    if (!color) continue;
+                    if (!color || cursor + px >= 160) continue;
                     setBigSpritePixel(tile, cursor + px, py, color);
                 }
             }
@@ -685,7 +685,7 @@ IWRAM_CODE void naprintSpriteOffsetBig(std::string str, int tile, int col) {
                 bigAsciiGrid(u.codepoint, grid);
                 for (int py = 0; py < 16; py++)
                     for (int px = 0; px < 16; px++)
-                        if (grid[py][px])
+                        if (grid[py][px] && cursor + px < 160)
                             setBigSpritePixel(tile, cursor + px, py,
                                               grid[py][px]);
                 cursor += (fontWidths[character][1] << 1) + fontGap;
@@ -712,6 +712,7 @@ IWRAM_CODE void naprintSpriteOffset(std::string str, int tile, int col) {
                     const int color = cnGlyphPixel(bits, px, py);
                     if (!color) continue;
                     const int cx = cursor + px;
+                    if (cx >= 288) continue;  // 不越界写到相邻 WordSprite/其他精灵
                     setSpritePixel(tile, cx >> 3, py >> 3, tileW, cx & 0x7,
                                    py & 0x7, color);
                 }
@@ -725,6 +726,11 @@ IWRAM_CODE void naprintSpriteOffset(std::string str, int tile, int col) {
                 TILE* src = (TILE*)&font1tiles_bin[(character - 1) * 32];
                 const int start = fontWidths[character][0];
                 const int x = cursor & 0x7;
+                if (cursor >= 288) {
+                    cursor += fontWidths[character][1] + fontGap;
+                    i += u.byteLen;
+                    continue;
+                }
                 for (int py = 0; py < fontHeight; py++) {
                     const int row = src->data[py];
                     if (!row) continue;

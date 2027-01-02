@@ -190,6 +190,8 @@ def install_to_src(src):
     patch_editors_help(src)
     # 30. 删除上下箭头（实机反向/贴图错误）
     patch_arrow_shadows(src)
+    # 31. 光标左右对称间距、底部说明越界保护、链接/社群界面 16px
+    patch_fix11(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -2468,6 +2470,166 @@ def patch_arrow_shadows(src):
     open(sg, "w", encoding="utf-8").write(sg_txt)
     hide_arrows(sg, 2)
     hide_arrows(sp, 2)
+
+
+def patch_fix11(src):
+    """fix11：
+    1. 统一所有双光标左右间距为对称 10±2px（此前结算/START/姓名栏左光标压字）；
+    2. 底部滚动说明越界保护，避免中文长句覆盖相邻精灵条导致乱码/卡顿；
+    3. 链接 > 官网/维基/捐赠/社群（QRScene）路径标题与链接文字升 16px。
+    """
+    menus = os.path.join(src, "source", "menus.cpp")
+    spo = os.path.join(src, "source", "screenPlayOptions.cpp")
+    scene = os.path.join(src, "source", "scene.cpp")
+    main_cpp = os.path.join(src, "source", "main.cpp")
+    title = os.path.join(src, "source", "screenTitle.cpp")
+    menu_h = os.path.join(src, "include", "menu.h")
+    links = os.path.join(src, "source", "screenLinks.cpp")
+
+    # --- 1. 光标左右对称 ---
+    replace_once(menus,
+"""            int x = 240 / 2 -
+                    (len / 2 + 12 + offset) * ((i) ? -1 : 1) -
+                    ((i) ? 14 : 0);
+""",
+"""            // 左右对称 10±2px 间距，避免左光标压住首字
+            int x = 240 / 2 -
+                    ((len + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;
+""",
+                 "menus.cpp: 结算光标左右对称")
+
+    replace_once(menus,
+"""            int x = 240 / 2 - ((len + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 8;
+""",
+"""            int x = 240 / 2 - ((len + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;
+""",
+                 "menus.cpp: 暂停光标间距统一")
+
+    replace_once(spo,
+"""                int x = 240 / 2 -
+                        (startSprite.width / 2 + 12 + offset) * ((i) ? -1 : 1) -
+                        ((i) ? 14 : 0);
+""",
+"""                int x = 240 / 2 -
+                        ((startSprite.width + 8) / 2 + offset + 6) *
+                            ((i) ? -1 : 1) -
+                        8;
+""",
+                 "screenPlayOptions.cpp: START 光标左右对称")
+
+    replace_once(main_cpp,
+"""                const int x = (16 * 8) -
+                              ((32 + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 10;
+""",
+"""                const int x = (16 * 8) -
+                              ((32 + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;
+""",
+                 "main.cpp: 姓名栏光标左右对称")
+
+    replace_once(scene,
+"""                int x =
+                    240 / 2 - ((len + 8) / 2 + offset + 4) * ((i) ? -1 : 1) - 8;
+""",
+"""                int x =
+                    240 / 2 - ((len + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;
+""",
+                 "scene.cpp: 主菜单光标间距统一")
+
+    replace_once(title,
+"""        int x = pos[cancel] -
+                ((lengths[cancel] + 8) / 2 + offset + 8) * ((i) ? -1 : 1) - 8;
+""",
+"""        int x = pos[cancel] -
+                ((lengths[cancel] + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;
+""",
+                 "screenTitle.cpp: 保存确认光标间距统一")
+
+    replace_once(scene,
+"""                int x = (i == 0)
+                            ? (startX - ((8) + breath + 4) - 4)
+                            : ((endX) * 8 + 8 + breath);
+""",
+"""                int x = (i == 0)
+                            ? (startX - ((8) + breath + 6) - 4)
+                            : ((endX) * 8 + 10 + breath);
+""",
+                 "scene.cpp: 设置页左右光标 10±2px 对称")
+
+    replace_once(spo,
+"""                    int x = (i == 0)
+                                ? (startX - ((8) + offset + 4) - 4)
+                                : ((endX) * 8 + 8 + offset);
+""",
+"""                    int x = (i == 0)
+                                ? (startX - ((8) + offset + 6) - 4)
+                                : ((endX) * 8 + 10 + offset);
+""",
+                 "screenPlayOptions.cpp: 选项行左右光标 10±2px 对称")
+
+    # --- 2. 底部滚动说明越界保护 ---
+    replace_once(menu_h,
+"""            int counter = count;
+            while ((w <= (maxWidth) + scroll) && counter--) {
+                unsigned char c0 = (unsigned char)text[cursor];
+""",
+"""            int counter = count;
+            while ((w <= (maxWidth) + scroll) && (cursor < (int)text.size()) &&
+                   (w < 288) && counter--) {
+                unsigned char c0 = (unsigned char)text[cursor];
+""",
+                 "menu.h: slowPrint 越界与文本结束保护")
+
+    # --- 3. 链接/社群 QRScene 升 16px ---
+    replace_once(links,
+"""    for (int i = 0; i < MAX_WORD_SPRITES; i++)
+        wordSprites[i] = new WordSprite(i, 64 + i * 5, 256 + i * 20, true);
+""",
+"""    // 16px 路径标题：tall 大字每个占 40 tiles，起点避开 QR 的 300..363
+    for (int i = 0; i < MAX_WORD_SPRITES; i++) {
+        wordSprites[i] = new WordSprite(i, 64 + i * 5, 400 + i * 40, true);
+        wordSprites[i]->setTall(true);
+    }
+""",
+                 "screenLinks.cpp: QRScene 路径标题 16px")
+
+    replace_once(links,
+"""    int width = getVariableWidth(p) >> 3;
+    int count = (width) / 12 + 1;
+
+    int wordIndex = MAX_WORD_SPRITES - count - 1;
+
+    wordSprites[wordIndex]->setText(p);
+
+    for (int i = 0; i < count; i++)
+        wordSprites[wordIndex + i]->show(i * 12 * 8 + 4, 4, 14);
+""",
+"""    int width = getVariableWidthBig(p) >> 3;
+    int count = (width) / 12 + 1;
+    if (count > 9) count = 9;
+
+    int wordIndex = 10 - count - 1;
+
+    wordSprites[wordIndex]->setText(p);
+
+    for (int i = 0; i < count; i++)
+        wordSprites[wordIndex + i]->show(
+            i * 12 * 8 + 4 + 13 * savefile->settings.aspectRatio, 4, 14);
+""",
+                 "screenLinks.cpp: QRScene 路径标题宽度与定位 16px")
+
+    replace_once(links,
+"""    naprint(link, 15 * 8 - getVariableWidth(link) / 2, 5 * 8);
+""",
+"""    aprintBig(link, 15 - aprintBigTileWidth(link) / 2, 5, 0);
+""",
+                 "screenLinks.cpp: QRScene 链接文字 16px")
+
+    replace_once(links,
+"""    clearSpriteTiles(256, 256, 1);
+""",
+"""    clearSpriteTiles(400, 480, 1);
+""",
+                 "screenLinks.cpp: QRScene 清理大字路径 tile 区")
 
 
 def main():

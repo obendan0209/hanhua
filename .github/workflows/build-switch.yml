@@ -55,8 +55,8 @@ jobs:
               meson setup --cross-file=meson/switch.ini build-switch
               meson compile -C build-switch
               find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
-              aarch64-none-elf-nm -n build-switch/Apotris > /work/apotris_symbols.txt || true
-              aarch64-none-elf-addr2line -C -f -e build-switch/Apotris \
+              $DEVKITA64/bin/aarch64-none-elf-nm -n build-switch/Apotris > /work/apotris_symbols.txt || true
+              $DEVKITA64/bin/aarch64-none-elf-addr2line -C -f -e build-switch/Apotris \
                 0xF3C70 0xF4308 0xEFA94 0xF1E18 0xF1E94 0xCA05C 0xD87A8 0x47320 0x2C40C 0x4688 0x4E60 \
                 > /work/crash_addr.txt || true
             ' 2>&1 | tee /tmp/build.log; then
