@@ -60,8 +60,9 @@ def install_vanilla(src):
     base.replace_once(text_h,
                       "extern int getVariableWidth(std::string str);\n",
                       "extern int getVariableWidth(std::string str);\n"
-                      "extern std::string cnTranslate(std::string str);\n",
-                      "vanilla: text.h cnTranslate")
+                      "extern std::string cnTranslate(std::string str);\n"
+                      "extern void naprintSpriteOffsetBig(std::string str, int tile, int col);\n",
+                      "vanilla: text.h cnTranslate + naprintSpriteOffsetBig")
     base.replace_once(menu_h,
 """    void setTextSlow(std::string _text) {
         text = _text;""",
