@@ -2637,11 +2637,21 @@ def patch_fix11(src):
 
 
 def patch_audio_crash(src):
-    """实机 2168-0002 (0x4a8) 回溯：
-    GameScene::update -> SoLoud::Queue::play -> Openmpt::createInstance
-    -> OpenmptInstance::OpenmptInstance -> operator new -> __cxa_throw。
-    即切歌/结算时 OpenMPT 实例内存分配失败抛异常未被捕获，直接 terminate。
-    给 startSong / sfx 加 try-catch，保证分配失败时只跳过本次播放而不崩溃。
+    """实机 2168-0002 (0x4a8) 根因修复（fix15）：
+    GameScene::endScreen -> stopMusic -> stopSong -> playSongRandom -> startSong
+    -> SoLoud::Queue::play -> SoLoud::Openmpt::createInstance
+    -> openmpt::module_impl::ctor -> operator new -> __cxa_throw。
+
+    Apotris 自带的 SoLoud::Queue::skip() 每次只 delete 队首一个实例，
+    Queue::stop()（继承 AudioSource::stop）并不会清空 mSource[]；
+    而原版 stopSong() 只 skip 一次且不调用 gSoloud.stop(currentSongHandle)，
+    随后 startSong() 因 currentSong == -1 跳过了清理，
+    于是每局结算/切歌都会泄漏一个 OpenMPT 解码实例（数 MB），
+    累积到 8 级速度结束时堆内存耗尽 -> libopenmpt 抛 bad_alloc，
+    且异常无法穿过 libopenmpt 的回溯帧 -> std::terminate / 2168-0002。
+
+    修复：停掉旧 voice 后循环 skip 直到队列长度为 0，保证同一时刻
+    最多只有一个 OpenMPT 实例；同时保留零分配 try-catch 兜底。
     """
     audio = os.path.join(src, "source", "liba_sdl_audio.cpp")
 
@@ -2663,13 +2673,13 @@ def patch_audio_crash(src):
 
     gSoloud.setPause(currentSongHandle, false);
 """,
-"""    if (currentSong != -1) {
-        // 切歌前彻底释放旧队列与旧 voice，避免 OpenMPT 实例叠加占满堆内存
-        musicQueue.stop();
-        if (musicQueue.getQueueCount() > 0)
-            musicQueue.skip();
-        gSoloud.stop(currentSongHandle);
-    }
+"""    // 无条件停掉旧 voice 并清空队列中全部残留的 OpenMPT 实例。
+    // 必须先 gSoloud.stop() 再 drain，避免音频线程仍在访问 mSource[]。
+    gSoloud.stop(currentSongHandle);
+    currentSongHandle = 0;
+    musicQueue.stop();
+    while (musicQueue.getQueueCount() > 0)
+        musicQueue.skip();
 
     try {
         musicQueue.setParams(44100, 2);
@@ -2678,9 +2688,9 @@ def patch_audio_crash(src):
         musicQueue.play(*musicArray.at(song));
     } catch (...) {
         // 堆耗尽时 OpenMPT 解码实例创建抛 std::bad_alloc。
-        // catch 内必须零内存分配（不能调用 log()/std::string），
-        // 否则在异常处理中二次抛异常会直接 std::terminate -> 2168-0002。
+        // catch 内必须零内存分配（不能调用 log()/std::string）。
         currentSong = -1;
+        currentSongHandle = 0;
         return;
     }
 
@@ -2689,7 +2699,36 @@ def patch_audio_crash(src):
 
     gSoloud.setPause(currentSongHandle, false);
 """,
-                 "liba_sdl_audio.cpp: startSong 零分配异常保护与旧实例彻底释放")
+                 "liba_sdl_audio.cpp: startSong 停止旧 voice 并完全清空队列")
+
+    replace_once(audio,
+"""void stopSong() {
+    if (!audioInitialized || currentSong == -1)
+        return;
+
+    musicQueue.stop();
+
+    if (musicQueue.getQueueCount() > 0)
+        musicQueue.skip();
+
+    currentSong = -1;
+}
+""",
+"""void stopSong() {
+    if (!audioInitialized)
+        return;
+
+    // 停止活跃 voice，然后逐个释放队列里所有 OpenMPT/WavStream 实例
+    gSoloud.stop(currentSongHandle);
+    currentSongHandle = 0;
+    musicQueue.stop();
+    while (musicQueue.getQueueCount() > 0)
+        musicQueue.skip();
+
+    currentSong = -1;
+}
+""",
+                 "liba_sdl_audio.cpp: stopSong 停止 voice 并完全清空队列")
 
     replace_once(audio,
 """    soundEffects[n].setVolume((float)savefile->settings.sfxVolume / 10);
