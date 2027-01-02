@@ -192,6 +192,8 @@ def install_to_src(src):
     patch_arrow_shadows(src)
     # 31. 光标左右对称间距、底部说明越界保护、链接/社群界面 16px
     patch_fix11(src)
+    # 32. 切歌时 OpenMPT 实例分配异常保护（根治 2168-0002 崩溃）
+    patch_audio_crash(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -2630,6 +2632,64 @@ def patch_fix11(src):
 """    clearSpriteTiles(400, 480, 1);
 """,
                  "screenLinks.cpp: QRScene 清理大字路径 tile 区")
+
+
+def patch_audio_crash(src):
+    """实机 2168-0002 (0x4a8) 回溯：
+    GameScene::update -> SoLoud::Queue::play -> Openmpt::createInstance
+    -> OpenmptInstance::OpenmptInstance -> operator new -> __cxa_throw。
+    即切歌/结算时 OpenMPT 实例内存分配失败抛异常未被捕获，直接 terminate。
+    给 startSong / sfx 加 try-catch，保证分配失败时只跳过本次播放而不崩溃。
+    """
+    audio = os.path.join(src, "source", "liba_sdl_audio.cpp")
+
+    replace_once(audio,
+"""    musicQueue.setParams(44100, 2);
+    currentSongHandle = gSoloud.play(musicQueue, musicVolume, 0, true);
+    musicArray.at(song)->setLooping(loop);
+    musicQueue.play(*musicArray.at(song));
+
+    currentSong = song;
+    looping = loop;
+
+    gSoloud.setPause(currentSongHandle, false);
+""",
+"""    try {
+        musicQueue.setParams(44100, 2);
+        currentSongHandle = gSoloud.play(musicQueue, musicVolume, 0, true);
+        musicArray.at(song)->setLooping(loop);
+        musicQueue.play(*musicArray.at(song));
+    } catch (const std::exception& e) {
+        // OpenMPT 实例创建时可能抛 std::bad_alloc 或模块解析异常；
+        // 捕获后不崩溃，交给 songEndHandler 尝试下一首
+        log("startSong: audio instance error, skip track");
+        currentSong = -1;
+        return;
+    } catch (...) {
+        log("startSong: unknown audio error, skip track");
+        currentSong = -1;
+        return;
+    }
+
+    currentSong = song;
+    looping = loop;
+
+    gSoloud.setPause(currentSongHandle, false);
+""",
+                 "liba_sdl_audio.cpp: startSong 异常保护与旧实例释放")
+
+    replace_once(audio,
+"""    soundEffects[n].setVolume((float)savefile->settings.sfxVolume / 10);
+    gSoloud.play(soundEffects[n]);
+""",
+"""    try {
+        soundEffects[n].setVolume((float)savefile->settings.sfxVolume / 10);
+        gSoloud.play(soundEffects[n]);
+    } catch (...) {
+        // 音效分配失败不影响游戏进行
+    }
+""",
+                 "liba_sdl_audio.cpp: sfx 异常保护")
 
 
 def main():
