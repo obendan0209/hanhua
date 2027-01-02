@@ -2857,6 +2857,35 @@ def patch_fix13(src):
         open(path, "w", encoding="utf-8").write(txt)
         print("打补丁: %s: 底部说明光标限位 %d 处" % (label, total))
 
+    # --- 1e. 游玩选项页每帧无条件隐藏底部说明光标（仅刷新帧才恢复）---
+    replace_once(spo,
+"""        for (auto& scrollSideSprite : scrollSideSprites) {
+            sprite_hide(scrollSideSprite);
+        }
+    } else {
+        startSprite.hide();
+    }""",
+"""        // 底部说明光标常驻显示（此前每帧隐藏、仅 refreshText 帧恢复导致时有时无）
+        if (!scrollText.empty() && !onScore) {
+            const int w = (savefile->settings.aspectRatio == 0) ? 240 : 214;
+            const int half = min(scrollTextLength, w) / 2;
+            for (int i = 0; i < 2; i++) {
+                sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                sprite_set_pos(
+                    scrollSideSprites[i],
+                    (i == 0) ? max(2, 240 / 2 - half - 14)
+                             : min(230, 240 / 2 + half + 6),
+                    152 - 4);
+            }
+        } else {
+            for (auto& scrollSideSprite : scrollSideSprites)
+                sprite_hide(scrollSideSprite);
+        }
+    } else {
+        startSprite.hide();
+    }""",
+                 "screenPlayOptions.cpp: 底部说明光标常驻显示")
+
     # --- 2. 结算 DONE 光标按真实 16px 字宽对称 ---
     replace_once(main_cpp,
 """    auto bigCenter = [](const char* str, int y) {
