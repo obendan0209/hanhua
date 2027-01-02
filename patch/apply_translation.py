@@ -2701,7 +2701,8 @@ def patch_fix13(src):
          短说明居中时显示基点左移到 659，上一条长说明尾部如「数。」残留在 659..671）；
        - slowPrint 每批绘制前清零整条 80 tiles（setSpriteTileRow 为 OR 写入），
          解除 w<288 截断并加安全边界；
-       - START 标签常驻左右光标，修复「有的小字没有选中光标」。
+       - 底部说明两侧紫色方块光标限位在屏幕内（长说明时原公式算出 -16 / 240
+         被裁掉），修复「有的小字没有选中光标」。
     2. 结算姓名栏「完成」光标按真实 16px 字宽左右对称（中心 15*8=120）。
     3. Marathon 等模式 HUD 拖慢/标签消失：WordSprite::setText 按实际 tall 清 12/24 tiles，
        消除相邻 HUD 标签与数字 tile 区重叠清零，减少每帧清零量。
@@ -2787,15 +2788,74 @@ def patch_fix13(src):
                             cursor + px < 160)""",
                  "text.cpp: naprintSpriteOffsetBig ASCII 边界")
 
-    # --- 1d. START 常驻左右光标 ---
-    replace_once(spo,
-"""        if (onScore || onStart) {
+    # --- 1d. 底部说明小字两侧光标：始终留在屏幕内并紧贴文字两端 ---
+    # 原公式在长说明（min(scrollTextLength,width)≈240）时算出 x=-16 / x=240，
+    # 光标被裁到屏幕外，看起来「有的说明没有光标」。
+    marker_old = """                    for (int i = 0; i < 2; i++) {
+                        sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                        sprite_set_pos(scrollSideSprites[i],
+                                       240 / 2 +
+                                           ((i * 2) - 1) *
+                                               (min(scrollTextLength, width) / 2) -
+                                           16 * (i == 0),
+                                       152 - 4);
+                    }"""
+    marker_new = """                    const int half = min(scrollTextLength, width) / 2;
+                    for (int i = 0; i < 2; i++) {
+                        sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                        sprite_set_pos(
+                            scrollSideSprites[i],
+                            (i == 0) ? max(2, 240 / 2 - half - 14)
+                                     : min(230, 240 / 2 + half + 6),
+                            152 - 4);
+                    }"""
+    marker_old2 = """            for (int i = 0; i < 2; i++) {
+                sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                sprite_set_pos(scrollSideSprites[i],
+                               240 / 2 +
+                                   ((i * 2) - 1) *
+                                       (min(scrollTextLength, width) / 2) -
+                                   16 * (i == 0),
+                               152 - 4);
+            }"""
+    marker_new2 = """            const int half = min(scrollTextLength, width) / 2;
             for (int i = 0; i < 2; i++) {
-                sprite_unhide(cursorSprites[i], 0);""",
-"""        {
-            for (int i = 0; i < 2; i++) {
-                sprite_unhide(cursorSprites[i], 0);""",
-                 "screenPlayOptions.cpp: START 常驻左右光标")
+                sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                sprite_set_pos(
+                    scrollSideSprites[i],
+                    (i == 0) ? max(2, 240 / 2 - half - 14)
+                             : min(230, 240 / 2 + half + 6),
+                    152 - 4);
+            }"""
+    marker_old3 = """                for (int i = 0; i < 2; i++) {
+                    sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                    sprite_set_pos(scrollSideSprites[i],
+                                   240 / 2 +
+                                       ((i * 2) - 1) *
+                                           (min(scrollTextLength, width) / 2) -
+                                       16 * (i == 0),
+                                   152 - 4);
+                }"""
+    marker_new3 = """                const int half = min(scrollTextLength, width) / 2;
+                for (int i = 0; i < 2; i++) {
+                    sprite_unhide(scrollSideSprites[i], ATTR0_AFF);
+                    sprite_set_pos(
+                        scrollSideSprites[i],
+                        (i == 0) ? max(2, 240 / 2 - half - 14)
+                                 : min(230, 240 / 2 + half + 6),
+                        152 - 4);
+                }"""
+    for path, label in [(scene, "scene.cpp"), (spo, "screenPlayOptions.cpp")]:
+        txt = open(path, encoding="utf-8").read()
+        total = 0
+        for o, n in [(marker_old, marker_new), (marker_old2, marker_new2),
+                     (marker_old3, marker_new3)]:
+            total += txt.count(o)
+            txt = txt.replace(o, n)
+        if total < 1:
+            raise RuntimeError("fix13: %s 未找到滚动说明光标公式" % label)
+        open(path, "w", encoding="utf-8").write(txt)
+        print("打补丁: %s: 底部说明光标限位 %d 处" % (label, total))
 
     # --- 2. 结算 DONE 光标按真实 16px 字宽对称 ---
     replace_once(main_cpp,
