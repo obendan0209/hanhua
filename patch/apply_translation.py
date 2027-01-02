@@ -194,6 +194,8 @@ def install_to_src(src):
     patch_fix11(src)
     # 32. 切歌时 OpenMPT 实例分配异常保护（根治 2168-0002 崩溃）
     patch_audio_crash(src)
+    # 33. 底部说明残影/缺光标、结算 DONE 光标对称、HUD 重叠清零修复
+    patch_fix13(src)
 
     print("\n装配完成。接下来在 devkitPro 环境执行编译（见 README_HANIFICATION.md）。")
 
@@ -2690,6 +2692,186 @@ def patch_audio_crash(src):
     }
 """,
                  "liba_sdl_audio.cpp: sfx 异常保护")
+
+
+def patch_fix13(src):
+    """fix13：
+    1. 底部模式说明小字乱码/残影：
+       - 扩大滚动条 tile 清零范围，覆盖负 scrollOffset 时的前置 tile（此前仅清 672 起，
+         短说明居中时显示基点左移到 659，上一条长说明尾部如「数。」残留在 659..671）；
+       - slowPrint 每批绘制前清零整条 80 tiles（setSpriteTileRow 为 OR 写入），
+         解除 w<288 截断并加安全边界；
+       - START 标签常驻左右光标，修复「有的小字没有选中光标」。
+    2. 结算姓名栏「完成」光标按真实 16px 字宽左右对称（中心 15*8=120）。
+    3. Marathon 等模式 HUD 拖慢/标签消失：WordSprite::setText 按实际 tall 清 12/24 tiles，
+       消除相邻 HUD 标签与数字 tile 区重叠清零，减少每帧清零量。
+    """
+    menu_h = os.path.join(src, "include", "menu.h")
+    menu_sys = os.path.join(src, "source", "menuSystem.cpp")
+    spo = os.path.join(src, "source", "screenPlayOptions.cpp")
+    scene = os.path.join(src, "source", "scene.cpp")
+    sg = os.path.join(src, "source", "screenGraphics.cpp")
+    main_cpp = os.path.join(src, "source", "main.cpp")
+    text_cpp = os.path.join(src, "source", "text.cpp")
+
+    # --- 1a. slowPrint 整条清零 + 解除 288 截断 ---
+    replace_once(menu_h,
+"""            int counter = count;
+            while ((w <= (maxWidth) + scroll) && (cursor < (int)text.size()) &&
+                   (w < 288) && counter--) {""",
+"""            int counter = count;
+            while ((w <= (maxWidth) + scroll) && (cursor < (int)text.size()) &&
+                   (w < 376) && counter--) {""",
+                 "menu.h: slowPrint 376 上限")
+
+    replace_once(menu_h,
+"""        if (text == "") {
+            clearSpriteTiles(startTiles,
+                             tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 0);
+            // memset32(&tile_mem[4][startTiles], 0, 12 * 8);
+            return;
+        }
+
+        width = getVariableWidth(text);
+
+        clearSpriteTiles(startTiles,
+                         tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);
+""",
+"""        if (text == "") {
+            clearSpriteTiles(startTiles - 32, 80, 1);
+            return;
+        }
+
+        width = getVariableWidth(text);
+
+        clearSpriteTiles(startTiles - 32, 80, 1);
+""",
+                 "menu.h: setTextSlow 整条清零")
+
+    # --- 1b. 扩大各场景滚动条清零范围（覆盖负 scrollOffset 左移 tile） ---
+    for path, old, new, label in [
+        (scene, "clearSpriteTiles(672, 144, 1);", "clearSpriteTiles(640, 176, 1);", "scene.cpp"),
+        (scene, "clearSpriteTiles(864, 144, 1);", "clearSpriteTiles(832, 176, 1);", "scene.cpp"),
+        (spo,   "clearSpriteTiles(672, 144, 1);", "clearSpriteTiles(640, 176, 1);", "screenPlayOptions.cpp"),
+        (sg,    "clearSpriteTiles(576, 36, 1);",  "clearSpriteTiles(544, 80, 1);",  "screenGraphics.cpp"),
+    ]:
+        txt = open(path, encoding="utf-8").read()
+        cnt = txt.count(old)
+        if cnt < 1:
+            raise RuntimeError("fix13: %s 未找到 %s" % (label, old))
+        open(path, "w", encoding="utf-8").write(txt.replace(old, new))
+        print("打补丁: %s: 滚动说明清零范围 %d 处" % (label, cnt))
+
+    # --- 1c. naprintSpriteOffset 安全边界 ---
+    replace_once(text_cpp,
+"""                    const int cx = cursor + px;
+                    if (cx >= 288) continue;  // 不越界写到相邻 WordSprite/其他精灵""",
+"""                    const int cx = cursor + px;
+                    if (cx < 0 || cx >= 384) continue;  // 不越界写到相邻 WordSprite/其他精灵""",
+                 "text.cpp: naprintSpriteOffset 汉字边界")
+    replace_once(text_cpp,
+"""                if (cursor >= 288) {
+                    cursor += fontWidths[character][1] + fontGap;""",
+"""                if (cursor < 0 || cursor >= 384) {
+                    cursor += fontWidths[character][1] + fontGap;""",
+                 "text.cpp: naprintSpriteOffset ASCII 边界")
+    replace_once(text_cpp,
+"""                    const int color = cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE);
+                    if (!color || cursor + px >= 160) continue;""",
+"""                    const int color = cnGlyphPixel(bits, px, py, CN_BIG_FONT_SIZE);
+                    if (!color || cursor + px < 0 || cursor + px >= 160) continue;""",
+                 "text.cpp: naprintSpriteOffsetBig 汉字边界")
+    replace_once(text_cpp,
+"""                        if (grid[py][px] && cursor + px < 160)""",
+"""                        if (grid[py][px] && cursor + px >= 0 &&
+                            cursor + px < 160)""",
+                 "text.cpp: naprintSpriteOffsetBig ASCII 边界")
+
+    # --- 1d. START 常驻左右光标 ---
+    replace_once(spo,
+"""        if (onScore || onStart) {
+            for (int i = 0; i < 2; i++) {
+                sprite_unhide(cursorSprites[i], 0);""",
+"""        {
+            for (int i = 0; i < 2; i++) {
+                sprite_unhide(cursorSprites[i], 0);""",
+                 "screenPlayOptions.cpp: START 常驻左右光标")
+
+    # --- 2. 结算 DONE 光标按真实 16px 字宽对称 ---
+    replace_once(main_cpp,
+"""    auto bigCenter = [](const char* str, int y) {
+        int w = (getVariableWidthBig(str) + 7) / 8;
+        aprintBig(str, 15 - w / 2, y, 0);
+    };""",
+"""    auto bigCenter = [](const char* str, int y) {
+        int w = aprintBigTileWidth(str);
+        aprintBig(str, 15 - w / 2, y, 0);
+    };""",
+                 "main.cpp: bigCenter 按实际 tile 宽居中")
+
+    replace_once(main_cpp,
+"""                const int x = (16 * 8) -
+                              ((32 + 8) / 2 + offset + 6) * ((i) ? -1 : 1) - 8;""",
+"""                // 按 DONE 实际 16px 字宽（4 tiles = 32px）左右对称，中心 15*8=120
+                const int halfW = aprintBigTileWidth("DONE") * 4;
+                const int x = 15 * 8 -
+                              (halfW + offset + 6) * ((i) ? -1 : 1) -
+                              (i ? 0 : 8);""",
+                 "main.cpp: 结算 DONE 光标左右对称")
+
+    # --- 3. HUD 相邻 WordSprite tile 重叠清零修复 ---
+    replace_once(menu_sys,
+"""    if (text.empty()) {
+        clearSpriteTiles(startTiles,
+                         autoTallCjk ? (big ? 40 : 24)
+                                     : ((big) ? 20 : 12), 1);
+        return;
+    }
+
+    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);
+
+    clearSpriteTiles(startTiles,
+                     autoTallCjk ? (big ? 40 : 24)
+                                 : (tall ? (big ? 40 : 24)
+                                         : ((big) ? 20 : 12)), 1);""",
+"""    if (text.empty()) {
+        clearSpriteTiles(startTiles,
+                         tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);
+        return;
+    }
+
+    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);
+
+    // 按实际 tall 清 24/12 tiles，避免相邻 HUD 标签与数字 tile 区重叠互相擦除
+    clearSpriteTiles(startTiles,
+                     tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);""",
+                 "menuSystem.cpp: WordSprite::setText 按实际 tall 清零")
+
+    replace_once(menu_sys,
+"""    if (text.empty()) {
+        clearSpriteTiles(startTiles,
+                         autoTallCjk ? (big ? 40 : 24)
+                                     : ((big) ? 20 : 12), 0);
+        return;
+    }
+
+    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);
+
+    clearSpriteTiles(startTiles,
+                     autoTallCjk ? (big ? 40 : 24)
+                                 : (tall ? (big ? 40 : 24)
+                                         : ((big) ? 20 : 12)), 1);""",
+"""    if (text.empty()) {
+        clearSpriteTiles(startTiles,
+                         tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 0);
+        return;
+    }
+
+    width = tall ? getVariableWidthBig(text) : getVariableWidth(text);
+
+    clearSpriteTiles(startTiles,
+                     tall ? (big ? 40 : 24) : ((big) ? 20 : 12), 1);""",
+                 "menuSystem.cpp: WordSprite::setTextNum 按实际 tall 清零")
 
 
 def main():
