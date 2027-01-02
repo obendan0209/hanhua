@@ -2646,7 +2646,14 @@ def patch_audio_crash(src):
     audio = os.path.join(src, "source", "liba_sdl_audio.cpp")
 
     replace_once(audio,
-"""    musicQueue.setParams(44100, 2);
+"""    if (currentSong != -1 && currentSong < (int)musicArray.size() &&
+        musicQueue.isCurrentlyPlaying(*musicArray.at(currentSong))) {
+        musicQueue.stop();
+        if (musicQueue.getQueueCount() > 0)
+            musicQueue.skip();
+    }
+
+    musicQueue.setParams(44100, 2);
     currentSongHandle = gSoloud.play(musicQueue, musicVolume, 0, true);
     musicArray.at(song)->setLooping(loop);
     musicQueue.play(*musicArray.at(song));
@@ -2656,19 +2663,23 @@ def patch_audio_crash(src):
 
     gSoloud.setPause(currentSongHandle, false);
 """,
-"""    try {
+"""    if (currentSong != -1) {
+        // 切歌前彻底释放旧队列与旧 voice，避免 OpenMPT 实例叠加占满堆内存
+        musicQueue.stop();
+        if (musicQueue.getQueueCount() > 0)
+            musicQueue.skip();
+        gSoloud.stop(currentSongHandle);
+    }
+
+    try {
         musicQueue.setParams(44100, 2);
         currentSongHandle = gSoloud.play(musicQueue, musicVolume, 0, true);
         musicArray.at(song)->setLooping(loop);
         musicQueue.play(*musicArray.at(song));
-    } catch (const std::exception& e) {
-        // OpenMPT 实例创建时可能抛 std::bad_alloc 或模块解析异常；
-        // 捕获后不崩溃，交给 songEndHandler 尝试下一首
-        log("startSong: audio instance error, skip track");
-        currentSong = -1;
-        return;
     } catch (...) {
-        log("startSong: unknown audio error, skip track");
+        // 堆耗尽时 OpenMPT 解码实例创建抛 std::bad_alloc。
+        // catch 内必须零内存分配（不能调用 log()/std::string），
+        // 否则在异常处理中二次抛异常会直接 std::terminate -> 2168-0002。
         currentSong = -1;
         return;
     }
@@ -2678,7 +2689,7 @@ def patch_audio_crash(src):
 
     gSoloud.setPause(currentSongHandle, false);
 """,
-                 "liba_sdl_audio.cpp: startSong 异常保护与旧实例释放")
+                 "liba_sdl_audio.cpp: startSong 零分配异常保护与旧实例彻底释放")
 
     replace_once(audio,
 """    soundEffects[n].setVolume((float)savefile->settings.sfxVolume / 10);

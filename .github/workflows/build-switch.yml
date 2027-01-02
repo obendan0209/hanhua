@@ -2,10 +2,17 @@ name: Build Apotris CN (Switch)
 
 # 在 GitHub 云端（海外 IP）用官方 devkitA64 容器编译汉化版 Apotris.nro。
 # 不依赖 apt.devkitpro.org，也不需要把工具链拷到宿主机。
-# 触发方式：Push 到 main，或在 Actions 页面手动点 Run workflow。
+# 触发方式：Push 到 main，或在 Actions 页面手动点 Run workflow 选择版本。
+#   variant=cn      : 16px 中文标签 + 自定义布局（默认）
+#   variant=vanilla : 原版布局与原版 8px 字号，仅翻译文案（对比版）
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: 'cn=16px汉化版, vanilla=原版布局字号对比版'
+        required: false
+        default: 'cn'
   push:
     branches: [main]
 
@@ -32,7 +39,13 @@ jobs:
         run: |
           set -ex
           cp -f patch/* ./
-          python3 apply_translation.py --src apotris
+          VARIANT="${{ github.event.inputs.variant || 'cn' }}"
+          if [ "$VARIANT" = "vanilla" ]; then
+            python3 apply_vanilla.py --src apotris
+          else
+            python3 apply_translation.py --src apotris
+          fi
+          echo "BUILD_VARIANT=$VARIANT" >> "$GITHUB_ENV"
 
       - name: 在 devkitA64 官方容器内编译 Apotris.nro
         run: |
@@ -57,7 +70,7 @@ jobs:
               find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
               $DEVKITA64/bin/aarch64-none-elf-nm -n build-switch/Apotris > /work/apotris_symbols.txt || true
               $DEVKITA64/bin/aarch64-none-elf-addr2line -C -f -e build-switch/Apotris \
-                0xF3C70 0xF4308 0xEFA94 0xF1E18 0xF1E94 0xCA05C 0xD87A8 0x47320 0x2C40C 0x4688 0x4E60 \
+                0xF3CF0 0xF3CE0 0xF4388 0xDE3D4 0x5DEE74 0x43874 0xF1DE8 0xF1E64 0xCA02C 0x33D88 0x30A6C \
                 > /work/crash_addr.txt || true
             ' 2>&1 | tee /tmp/build.log; then
             echo "::error::容器内编译失败，错误日志末尾："
@@ -68,13 +81,13 @@ jobs:
       - name: 上传成品
         uses: actions/upload-artifact@v4
         with:
-          name: Apotris-CN-Switch
+          name: Apotris-CN-${{ env.BUILD_VARIANT }}-Switch
           path: Apotris-CN.nro
 
       - name: 上传调试符号（仅用于崩溃定位）
         uses: actions/upload-artifact@v4
         with:
-          name: Apotris-CN-Symbols
+          name: Apotris-CN-${{ env.BUILD_VARIANT }}-Symbols
           path: |
             apotris_symbols.txt
             crash_addr.txt
