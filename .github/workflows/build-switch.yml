@@ -55,6 +55,9 @@ jobs:
               meson setup --cross-file=meson/switch.ini build-switch
               meson compile -C build-switch
               find build-switch -name "Apotris.nro" -exec cp {} /work/Apotris-CN.nro \;
+              cp build-switch/Apotris /work/Apotris.elf
+              aarch64-none-elf-nm -n build-switch/Apotris > /work/apotris_symbols.txt || true
+              aarch64-none-elf-objdump -d build-switch/Apotris > /work/apotris_disasm.txt || true
             ' 2>&1 | tee /tmp/build.log; then
             echo "::error::容器内编译失败，错误日志末尾："
             tail -n 30 /tmp/build.log | sed 's/^/::error::/'
@@ -66,3 +69,12 @@ jobs:
         with:
           name: Apotris-CN-Switch
           path: Apotris-CN.nro
+
+      - name: 上传调试符号（仅用于崩溃定位）
+        uses: actions/upload-artifact@v4
+        with:
+          name: Apotris-CN-Debug
+          path: |
+            Apotris.elf
+            apotris_symbols.txt
+            apotris_disasm.txt
